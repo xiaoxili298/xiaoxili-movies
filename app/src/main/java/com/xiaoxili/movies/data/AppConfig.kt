@@ -1,0 +1,162 @@
+package com.xiaoxili.movies.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.xiaoxili.movies.BuildConfig
+
+/**
+ * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表。
+ * 真实 Key 与站点域名不写进代码，默认值来自 BuildConfig（local.properties / CI secrets），
+ * 用户也可以在设置页覆盖并持久化到 SharedPreferences。
+ */
+class AppConfig private constructor(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /* ---------------------------- TMDB ---------------------------- */
+
+    var tmdbApiKey: String
+        get() = prefs.getString(KEY_TMDB_API_KEY, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.TMDB_API_KEY
+        set(value) {
+            prefs.edit().putString(KEY_TMDB_API_KEY, value.trim()).apply()
+        }
+
+    var tmdbBaseUrl: String
+        get() = prefs.getString(KEY_TMDB_BASE_URL, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TMDB_BASE_URL
+        set(value) {
+            prefs.edit().putString(KEY_TMDB_BASE_URL, normalizeBaseUrl(value)).apply()
+        }
+
+    var tmdbImageBaseUrl: String
+        get() = prefs.getString(KEY_TMDB_IMAGE_BASE_URL, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TMDB_IMAGE_BASE_URL
+        set(value) {
+            prefs.edit().putString(KEY_TMDB_IMAGE_BASE_URL, normalizeBaseUrl(value)).apply()
+        }
+
+    var tmdbLanguage: String
+        get() = prefs.getString(KEY_TMDB_LANGUAGE, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TMDB_LANGUAGE
+        set(value) {
+            prefs.edit().putString(KEY_TMDB_LANGUAGE, value.trim().ifBlank { DEFAULT_TMDB_LANGUAGE }).apply()
+        }
+
+    val isTmdbConfigured: Boolean
+        get() = tmdbApiKey.isNotBlank()
+
+    /* -------------------------- 采集站域名 -------------------------- */
+
+    /** 纯苹果CMS JSON 采集站基础域名，例如 https://cms.example.com（不带 /api.php 等路径）。 */
+    var cmsDomains: List<String>
+        get() {
+            val stored = prefs.getString(KEY_CMS_DOMAINS, null)
+            val raw = stored ?: BuildConfig.CMS_DOMAINS
+            return parseDomains(raw)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_CMS_DOMAINS, normalizeDomains(value).joinToString("\n")).apply()
+        }
+
+    val isCmsConfigured: Boolean
+        get() = cmsDomains.isNotEmpty()
+
+    fun addCmsDomain(domain: String) {
+        cmsDomains = cmsDomains + domain
+    }
+
+    fun removeCmsDomain(domain: String) {
+        cmsDomains = cmsDomains.filterNot { it.equals(domain.trim(), ignoreCase = true) }
+    }
+
+    /* --------------------------- 工具方法 --------------------------- */
+
+    fun resetToDefaults() {
+        prefs.edit()
+            .remove(KEY_TMDB_API_KEY)
+            .remove(KEY_TMDB_BASE_URL)
+            .remove(KEY_TMDB_IMAGE_BASE_URL)
+            .remove(KEY_TMDB_LANGUAGE)
+            .remove(KEY_CMS_DOMAINS)
+            .apply()
+    }
+
+    fun exportSnapshot(): Map<String, String> = linkedMapOf(
+        "tmdbApiKey" to maskKey(tmdbApiKey),
+        "tmdbBaseUrl" to tmdbBaseUrl,
+        "tmdbImageBaseUrl" to tmdbImageBaseUrl,
+        "tmdbLanguage" to tmdbLanguage,
+        "cmsDomains" to cmsDomains.joinToString(",")
+    )
+
+    private fun maskKey(key: String): String {
+        if (key.isBlank()) return ""
+        if (key.length <= 6) return "***"
+        return key.take(3) + "***" + key.takeLast(3)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "xiaoxili_movies_config"
+        private const val KEY_TMDB_API_KEY = "tmdb_api_key"
+        private const val KEY_TMDB_BASE_URL = "tmdb_base_url"
+        private const val KEY_TMDB_IMAGE_BASE_URL = "tmdb_image_base_url"
+        private const val KEY_TMDB_LANGUAGE = "tmdb_language"
+        private const val KEY_CMS_DOMAINS = "cms_domains"
+
+        private val DEFAULT_TMDB_BASE_URL: String =
+            BuildConfig.TMDB_BASE_URL.ifBlank { "https://api.themoviedb.org/3/" }
+
+        private val DEFAULT_TMDB_IMAGE_BASE_URL: String =
+            BuildConfig.TMDB_IMAGE_BASE_URL.ifBlank { "https://image.tmdb.org/t/p/" }
+
+        private val DEFAULT_TMDB_LANGUAGE: String =
+            BuildConfig.TMDB_LANGUAGE.ifBlank { "zh-CN" }
+
+        @Volatile
+        private var instance: AppConfig? = null
+
+        fun get(context: Context): AppConfig {
+            return instance ?: synchronized(this) {
+                instance ?: AppConfig(context.applicationContext).also { instance = it }
+            }
+        }
+
+        /** 采集站域名清洗：补 https、去尾部斜杠、去重、过滤空值。 */
+        fun normalizeDomains(domains: List<String>): List<String> {
+            return domains
+                .mapNotNull { raw ->
+                    var value = raw.trim()
+                    if (value.isEmpty()) return@mapNotNull null
+                    if (!value.startsWith("http://") && !value.startsWith("https://")) {
+                        value = "https://$value"
+                    }
+                    value.trimEnd('/')
+                }
+                .distinctBy { it.lowercase() }
+        }
+
+        private fun parseDomains(raw: String): List<String> {
+            if (raw.isBlank()) return emptyList()
+            val parts = raw
+                .replace("\r", "\n")
+                .split('\n', ',', ';')
+                .map { it.trim() }
+            return normalizeDomains(parts)
+        }
+
+        private fun normalizeBaseUrl(raw: String): String {
+            var value = raw.trim()
+            if (value.isEmpty()) return value
+            if (!value.startsWith("http://") && !value.startsWith("https://")) {
+                value = "https://$value"
+            }
+            return if (value.endsWith("/")) value else "$value/"
+        }
+    }
+}
