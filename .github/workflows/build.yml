@@ -1,57 +1,29 @@
 name: Build Debug APK
 
-on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
+on: [push, workflow_dispatch]
 
 jobs:
-  build-debug:
-    name: assembleDebug
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    env:
-      ORG_GRADLE_PROJECT_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-      ORG_GRADLE_PROJECT_TMDB_BASE_URL: ${{ secrets.TMDB_BASE_URL }}
-      ORG_GRADLE_PROJECT_TMDB_IMAGE_BASE_URL: ${{ secrets.TMDB_IMAGE_BASE_URL }}
-      ORG_GRADLE_PROJECT_TMDB_LANGUAGE: ${{ secrets.TMDB_LANGUAGE }}
-      ORG_GRADLE_PROJECT_CMS_DOMAINS: ${{ secrets.CMS_DOMAINS }}
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
-      - name: Show Gradle version
-        run: gradle --version
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Locate APK
+      - name: Build Debug APK
         run: |
-          echo "--- APK outputs ---"
-          find . -name "*.apk" -type f -print
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: xiaoxili-movies-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m" -Dorg.gradle.daemon=false
