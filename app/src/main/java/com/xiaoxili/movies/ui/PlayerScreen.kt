@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,7 +80,8 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (request == null) {
+        val currentRequest = request
+        if (currentRequest == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -98,13 +98,12 @@ fun PlayerScreen(
                     Text("返回")
                 }
             }
-            return@Box
+        } else {
+            PlayerContent(
+                request = currentRequest,
+                onBack = onBack
+            )
         }
-
-        PlayerContent(
-            request = requireNotNull(request),
-            onBack = onBack
-        )
     }
 }
 
@@ -124,7 +123,8 @@ private fun PlayerContent(
     var bitrateBps by remember(playUrl) { mutableLongStateOf(-1L) }
     var infoExpanded by remember { mutableStateOf(false) }
 
-    if (playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)) {
+    val invalidUrl = playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)
+    if (invalidUrl) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -192,27 +192,13 @@ private fun PlayerContent(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                val info = extractVideoInfo(exoPlayer)
-                if (info.width > 0 && info.height > 0) {
-                    videoWidth = info.width
-                    videoHeight = info.height
-                }
-                if (info.bitrate > 0) {
-                    bitrateBps = info.bitrate
-                }
+                applyVideoInfo(exoPlayer)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    val info = extractVideoInfo(exoPlayer)
-                    if (info.width > 0 && info.height > 0) {
-                        videoWidth = info.width
-                        videoHeight = info.height
-                    }
-                    if (info.bitrate > 0) {
-                        bitrateBps = info.bitrate
-                    }
-                    if (exoPlayer.duration > 0 && errorMessage != null) {
+                    applyVideoInfo(exoPlayer)
+                    if (exoPlayer.duration > 0L) {
                         errorMessage = null
                     }
                 }
@@ -224,6 +210,17 @@ private fun PlayerContent(
             }
         }
 
+        fun applyVideoInfo(player: Player) {
+            val info = extractVideoInfo(player)
+            if (info.width > 0 && info.height > 0) {
+                videoWidth = info.width
+                videoHeight = info.height
+            }
+            if (info.bitrate > 0L) {
+                bitrateBps = info.bitrate
+            }
+        }
+
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
@@ -231,7 +228,7 @@ private fun PlayerContent(
     }
 
     val bitrateText = remember(bitrateBps) {
-        if (bitrateBps > 0) {
+        if (bitrateBps > 0L) {
             String.format(Locale.US, "%.2f Mbps", bitrateBps / 1_000_000.0)
         } else {
             "码率未知"
@@ -250,18 +247,18 @@ private fun PlayerContent(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = true
-                    controllerShowTimeoutMs = 3000
-                    controllerAutoShow = true
+                    setPlayer(exoPlayer)
+                    setUseController(true)
+                    setControllerShowTimeoutMs(3000)
+                    setControllerAutoShow(true)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
                     setKeepContentOnPlayerReset(true)
                 }
             },
             update = { view ->
                 if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
+                    view.setPlayer(exoPlayer)
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -305,8 +302,7 @@ private fun PlayerContent(
                 }
 
                 Surface(
-                    modifier = Modifier
-                        .clickable { infoExpanded = !infoExpanded },
+                    modifier = Modifier.clickable { infoExpanded = !infoExpanded },
                     shape = RoundedCornerShape(14.dp),
                     color = Color.Black.copy(alpha = 0.55f),
                     contentColor = Color.White
@@ -358,7 +354,8 @@ private fun PlayerContent(
             }
         }
 
-        errorMessage?.let { message ->
+        val currentError = errorMessage
+        if (currentError != null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -377,7 +374,7 @@ private fun PlayerContent(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = message,
+                            text = currentError,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
@@ -501,12 +498,13 @@ private fun extractVideoInfo(player: Player): VideoInfo {
                     width = format.width
                     height = format.height
                 }
+                // Media3 不同版本 bitrate 字段类型可能为 Int 或 Long，统一转 Long。
                 if (format.bitrate > 0) {
-                    bitrate = format.bitrate
+                    bitrate = format.bitrate.toLong()
                 }
-                if (width > 0 && bitrate > 0) break
+                if (width > 0 && bitrate > 0L) break
             }
-            if (width > 0 && bitrate > 0) break
+            if (width > 0 && bitrate > 0L) break
         }
     }
 
