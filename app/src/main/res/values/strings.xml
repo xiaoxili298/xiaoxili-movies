@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小西里影视</string>
+
+    <!-- 首页 -->
+    <string name="home_title">小西里影视</string>
+    <string name="home_tab_popular">热门</string>
+    <string name="home_tab_now_playing">上映</string>
+    <string name="home_tab_top_rated">高分</string>
+
+    <!-- 筛选 -->
+    <string name="filter_title">筛选</string>
+    <string name="filter_type">类型</string>
+    <string name="filter_year">年份</string>
+    <string name="filter_region">地区</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_apply">应用</string>
+    <string name="filter_reset">重置</string>
+
+    <!-- 详情与聚合搜索 -->
+    <string name="detail_title">影片详情</string>
+    <string name="detail_sources">播放线路</string>
+    <string name="detail_episodes">剧集</string>
+    <string name="detail_no_source">未找到可用线路</string>
+    <string name="detail_searching">正在聚合搜索…</string>
+    <string name="detail_unreleased">该影片尚未上映</string>
+    <string name="detail_open_player">开始播放</string>
+
+    <!-- 播放器 -->
+    <string name="player_title">播放中</string>
+    <string name="player_switch_episode">选集</string>
+    <string name="player_error">播放失败，请切换线路重试</string>
+
+    <!-- 通用 -->
+    <string name="action_retry">重试</string>
+    <string name="action_back">返回</string>
+    <string name="state_loading">加载中…</string>
+    <string name="state_empty">暂无内容</string>
+    <string name="state_network_error">网络异常，请检查连接</string>
+    <string name="config_missing_tmdb">未配置 TMDB API Key</string>
+    <string name="config_missing_cms">未配置采集站域名</string>
+</resources>
