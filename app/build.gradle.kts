@@ -127,7 +127,6 @@ dependencies {
     implementation(libs.media3.ui)
 
     implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
 
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging.interceptor)
