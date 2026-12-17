@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -234,11 +233,12 @@ fun DetailScreen(
 private fun DetailHero(state: DetailUiState) {
     val extraColors = LocalCinemaColors.current
     val backdropPath = state.detail?.backdropPath ?: state.detail?.posterPath
-    val imageUrl = remember(backdropPath) {
+    val usingBackdrop = !state.detail?.backdropPath.isNullOrBlank()
+    val imageUrl = remember(backdropPath, usingBackdrop) {
         backdropPath
             ?.takeIf { it.isNotBlank() }
             ?.let { path ->
-                val base = if (state.detail?.backdropPath.isNullOrBlank()) POSTER_BASE else BACKDROP_BASE
+                val base = if (usingBackdrop) BACKDROP_BASE else POSTER_BASE
                 if (path.startsWith("/")) "$base$path" else "$base/$path"
             }
     }
