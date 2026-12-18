@@ -10,6 +10,9 @@ import com.xiaoxili.movies.data.CmsMatch
 import com.xiaoxili.movies.data.CmsSearchResult
 import com.xiaoxili.movies.data.PlaySource
 import com.xiaoxili.movies.data.TmdbApi
+import com.xiaoxili.movies.data.TmdbCastMember
+import com.xiaoxili.movies.data.TmdbCreditsResponse
+import com.xiaoxili.movies.data.TmdbCrewMember
 import com.xiaoxili.movies.data.TmdbException
 import com.xiaoxili.movies.data.TmdbFilter
 import com.xiaoxili.movies.data.TmdbMovieDetail
@@ -80,6 +83,12 @@ data class DetailUiState(
     val isSearchingSources: Boolean = false,
     val cmsResult: CmsSearchResult? = null,
     val cmsError: String? = null,
+    val credits: TmdbCreditsResponse? = null,
+    val isLoadingCredits: Boolean = false,
+    val creditsError: String? = null,
+    val similarMovies: List<TmdbMovieSummary> = emptyList(),
+    val isLoadingSimilar: Boolean = false,
+    val similarError: String? = null,
     val selectedSourceIndex: Int = 0,
     val selectedEpisodeIndex: Int = 0
 ) {
@@ -106,6 +115,19 @@ data class DetailUiState(
 
     val failedSites: List<String>
         get() = cmsResult?.failedSites.orEmpty()
+
+    /** 导演：从 credits.crew 中按 job 筛选并去重。 */
+    val directors: List<TmdbCrewMember>
+        get() = credits?.crew
+            ?.filter { it.job.equals("Director", ignoreCase = true) }
+            ?.distinctBy { it.id }
+            .orEmpty()
+
+    /** 演员：按 TMDB order 排序，完整保留给 UI 决定折叠展示数量。 */
+    val castMembers: List<TmdbCastMember>
+        get() = credits?.cast
+            ?.sortedBy { it.order }
+            .orEmpty()
 }
 
 data class PlaybackRequest(
@@ -137,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var homeJob: Job? = null
     private var detailJob: Job? = null
     private var cmsJob: Job? = null
+    private var creditsJob: Job? = null
+    private var similarJob: Job? = null
 
     val genreOptions: List<GenreOption> = listOf(
         GenreOption("全部", null),
@@ -343,6 +367,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         homeJob?.let { /* 首页加载不打断 */ }
         detailJob?.cancel()
         cmsJob?.cancel()
+        creditsJob?.cancel()
+        similarJob?.cancel()
         _playback.value = null
 
         _detailState.value = DetailUiState(
@@ -359,6 +385,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val detail = tmdbApi.movieDetail(movieId)
+
+                // 详情返回后先校验当前电影，防止旧请求覆盖新电影状态。
+                if (_detailState.value.movieId != movieId) return@launch
+
                 val title = detail.title.ifBlank { fallbackTitle }.trim()
                 val year = detail.releaseYear ?: fallbackYear
 
@@ -378,6 +408,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                // 详情成功且已上映后，独立加载演职员与相似电影；失败不会影响详情和片源搜索。
+                loadCredits(movieId)
+                loadSimilar(movieId)
+
                 if (title.isBlank()) {
                     _detailState.value = _detailState.value.copy(
                         cmsError = "影片标题为空，无法搜索采集站"
@@ -385,10 +419,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                searchSources(title, detail.originalTitle, year)
+                searchSources(movieId, title, detail.originalTitle, year)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // 失败分支同样校验，避免旧电影的错误覆盖新电影。
+                if (_detailState.value.movieId != movieId) return@launch
                 _detailState.value = _detailState.value.copy(
                     isLoadingDetail = false,
                     detailError = humanMessage(e)
@@ -397,13 +433,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun retryCmsSearch() {
-        val state = _detailState.value
-        if (state.movieTitle.isBlank() || state.unreleased) return
-        searchSources(state.movieTitle, state.detail?.originalTitle, state.movieYear)
+    /* ------------------------------ 演职员与相似电影 ------------------------------ */
+
+    private fun loadCredits(movieId: Int) {
+        if (movieId <= 0) return
+        creditsJob?.cancel()
+        _detailState.value = _detailState.value.copy(
+            credits = null,
+            isLoadingCredits = true,
+            creditsError = null
+        )
+
+        creditsJob = viewModelScope.launch {
+            try {
+                val result = tmdbApi.movieCredits(movieId)
+                if (_detailState.value.movieId != movieId) return@launch
+                _detailState.value = _detailState.value.copy(
+                    credits = result,
+                    isLoadingCredits = false,
+                    creditsError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_detailState.value.movieId != movieId) return@launch
+                _detailState.value = _detailState.value.copy(
+                    isLoadingCredits = false,
+                    creditsError = humanMessage(e)
+                )
+            }
+        }
     }
 
-    private fun searchSources(title: String, originalTitle: String?, year: Int?) {
+    private fun loadSimilar(movieId: Int) {
+        if (movieId <= 0) return
+        similarJob?.cancel()
+        _detailState.value = _detailState.value.copy(
+            similarMovies = emptyList(),
+            isLoadingSimilar = true,
+            similarError = null
+        )
+
+        similarJob = viewModelScope.launch {
+            try {
+                val response = tmdbApi.similarMovies(movieId, page = 1)
+                if (_detailState.value.movieId != movieId) return@launch
+
+                val filtered = response.results
+                    .asSequence()
+                    .filter {
+                        it.id > 0 &&
+                            it.id != movieId &&
+                            it.isReleased &&
+                            !it.adult &&
+                            !it.video
+                    }
+                    .distinctBy { it.id }
+                    .take(20)
+                    .toList()
+
+                _detailState.value = _detailState.value.copy(
+                    similarMovies = filtered,
+                    isLoadingSimilar = false,
+                    similarError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_detailState.value.movieId != movieId) return@launch
+                _detailState.value = _detailState.value.copy(
+                    isLoadingSimilar = false,
+                    similarError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    fun retryCredits() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (state.unreleased || state.detail == null) return
+        loadCredits(movieId)
+    }
+
+    fun retrySimilar() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (state.unreleased || state.detail == null) return
+        loadSimilar(movieId)
+    }
+
+    fun retryCmsSearch() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (state.movieTitle.isBlank() || state.unreleased) return
+        searchSources(movieId, state.movieTitle, state.detail?.originalTitle, state.movieYear)
+    }
+
+    private fun searchSources(movieId: Int, title: String, originalTitle: String?, year: Int?) {
+        if (_detailState.value.movieId != movieId) return
+
         cmsJob?.cancel()
         _detailState.value = _detailState.value.copy(
             isSearchingSources = true,
@@ -425,6 +554,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                // CMS 成功返回后校验当前电影，旧电影结果直接丢弃。
+                if (_detailState.value.movieId != movieId) return@launch
+
                 _detailState.value = _detailState.value.copy(
                     isSearchingSources = false,
                     cmsResult = result,
@@ -435,6 +567,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // CMS 失败分支同样校验，避免旧电影错误覆盖新电影。
+                if (_detailState.value.movieId != movieId) return@launch
                 _detailState.value = _detailState.value.copy(
                     isSearchingSources = false,
                     cmsError = humanMessage(e)
