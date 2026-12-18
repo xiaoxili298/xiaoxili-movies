@@ -19,12 +19,14 @@ import androidx.compose.ui.Modifier
 import com.xiaoxili.movies.ui.DetailScreen
 import com.xiaoxili.movies.ui.HomeScreen
 import com.xiaoxili.movies.ui.PlayerScreen
+import com.xiaoxili.movies.ui.SettingsScreen
 import com.xiaoxili.movies.ui.XiaoxiliTheme
 
 enum class AppScreen {
     HOME,
     DETAIL,
-    PLAYER
+    PLAYER,
+    SETTINGS
 }
 
 class MainActivity : ComponentActivity() {
@@ -44,8 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // 退到后台时暂停播放，回到前台由用户继续。
-        viewModel.let { /* 播放器由 PlayerScreen 生命周期统一释放 */ }
+        // 播放器由 PlayerScreen 的 DisposableEffect 在离开页面时释放。
     }
 }
 
@@ -62,6 +63,10 @@ private fun AppRoot(viewModel: MainViewModel) {
 
             AppScreen.DETAIL -> {
                 viewModel.clearPlayback()
+                screen = AppScreen.HOME
+            }
+
+            AppScreen.SETTINGS -> {
                 screen = AppScreen.HOME
             }
 
@@ -82,6 +87,9 @@ private fun AppRoot(viewModel: MainViewModel) {
                     onMovieClick = { movie ->
                         viewModel.openMovie(movie)
                         screen = AppScreen.DETAIL
+                    },
+                    onOpenSettings = {
+                        screen = AppScreen.SETTINGS
                     }
                 )
             }
@@ -106,6 +114,18 @@ private fun AppRoot(viewModel: MainViewModel) {
                 onBack = {
                     viewModel.clearPlayback()
                     screen = AppScreen.DETAIL
+                }
+            )
+        }
+
+        AppScreen.SETTINGS -> {
+            SettingsScreen(
+                onBack = {
+                    screen = AppScreen.HOME
+                },
+                onSaved = {
+                    viewModel.refreshHome()
+                    screen = AppScreen.HOME
                 }
             )
         }
