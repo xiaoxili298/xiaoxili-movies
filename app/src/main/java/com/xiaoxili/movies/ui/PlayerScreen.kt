@@ -183,6 +183,18 @@ private fun PlayerContent(
     }
 
     DisposableEffect(exoPlayer) {
+        // 必须在 listener 之前声明，监听器内部才能引用到它。
+        fun applyVideoInfo(player: Player) {
+            val info = extractVideoInfo(player)
+            if (info.width > 0 && info.height > 0) {
+                videoWidth = info.width
+                videoHeight = info.height
+            }
+            if (info.bitrate > 0L) {
+                bitrateBps = info.bitrate
+            }
+        }
+
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -207,17 +219,6 @@ private fun PlayerContent(
             override fun onPlayerError(error: PlaybackException) {
                 errorMessage = error.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "播放失败（${error.errorCodeName}）"
-            }
-        }
-
-        fun applyVideoInfo(player: Player) {
-            val info = extractVideoInfo(player)
-            if (info.width > 0 && info.height > 0) {
-                videoWidth = info.width
-                videoHeight = info.height
-            }
-            if (info.bitrate > 0L) {
-                bitrateBps = info.bitrate
             }
         }
 
