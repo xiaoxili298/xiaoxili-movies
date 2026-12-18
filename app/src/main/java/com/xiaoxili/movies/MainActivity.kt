@@ -104,6 +104,10 @@ private fun AppRoot(viewModel: MainViewModel) {
                 },
                 onPlay = {
                     screen = AppScreen.PLAYER
+                },
+                onSimilarClick = { movie ->
+                    viewModel.openMovie(movie)
+                    screen = AppScreen.DETAIL
                 }
             )
         }
