@@ -6,13 +6,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,11 @@ fun SettingsScreen(
     var showKey by remember { mutableStateOf(false) }
     var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
+    var cmsDomainsInput by rememberSaveable {
+        mutableStateOf(AppConfig.get(context).cmsDomains.joinToString("\n"))
+    }
+    var cmsSaveMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -79,6 +87,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
@@ -156,6 +165,77 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = "采集站配置",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "每行填写一个纯苹果CMS v10采集站基础域名，只填写到域名，不要带接口路径。保存时会自动补全 https://、去除末尾斜杠并去重。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = cmsDomainsInput,
+                onValueChange = {
+                    cmsDomainsInput = it
+                    if (cmsSaveMessage != null) cmsSaveMessage = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = {
+                    Text("采集站基础域名")
+                },
+                placeholder = {
+                    Text("https://cms-a.example.com\nhttps://cms-b.example.com")
+                },
+                minLines = 3,
+                maxLines = 6
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Button(
+                onClick = {
+                    val domains = cmsDomainsInput
+                        .lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+
+                    AppConfig.get(context).cmsDomains = domains
+
+                    val savedCount = AppConfig.get(context).cmsDomains.size
+                    cmsSaveMessage = if (savedCount == 0) {
+                        "已保存，当前未配置采集站"
+                    } else {
+                        "采集站配置已保存（共 $savedCount 个站点）"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("保存采集站")
+            }
+
+            cmsSaveMessage?.let { message ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
