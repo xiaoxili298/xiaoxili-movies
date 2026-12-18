@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -25,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
@@ -32,7 +37,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -40,12 +44,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,7 +61,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,9 +81,8 @@ import java.util.Locale
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
-private const val COLLAPSED_CAST_COUNT = 6
+private const val COLLAPSED_CAST_COUNT = 4
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
     viewModel: MainViewModel,
@@ -99,48 +98,24 @@ fun DetailScreen(
         state.detailError == null &&
         !state.unreleased
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "影片详情",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回"
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
-            )
-        }
-    ) { innerPadding ->
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "hero") {
-                DetailHero(state = state)
-            }
-
-            item(key = "info-tags") {
-                PaddedSection {
-                    BasicInfoTags(state = state)
-                }
+                DetailHero(
+                    state = state,
+                    onBack = onBack
+                )
             }
 
             if (state.detail != null && !state.unreleased) {
@@ -222,13 +197,24 @@ fun DetailScreen(
                     }
 
                     state.cmsError != null -> {
+                        val cmsError = state.cmsError.orEmpty()
+                        val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
                         item(key = "cms-error") {
                             PaddedSection {
-                                ErrorCard(
-                                    message = state.cmsError.orEmpty(),
-                                    actionLabel = "重新搜索",
-                                    onAction = viewModel::retryCmsSearch
-                                )
+                                if (isConfigHint) {
+                                    SoftNoticeCard(
+                                        title = "尚未配置采集站",
+                                        message = cmsError,
+                                        actionLabel = "重新搜索",
+                                        onAction = viewModel::retryCmsSearch
+                                    )
+                                } else {
+                                    ErrorCard(
+                                        message = cmsError,
+                                        actionLabel = "重新搜索",
+                                        onAction = viewModel::retryCmsSearch
+                                    )
+                                }
                             }
                         }
                     }
@@ -370,59 +356,72 @@ private fun RemoteImage(
     }
 }
 
-/* ------------------------------ 背景图与基本资料 ------------------------------ */
+/* ------------------------------ 沉浸式海报与基本资料 ------------------------------ */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailHero(state: DetailUiState) {
+private fun DetailHero(
+    state: DetailUiState,
+    onBack: () -> Unit
+) {
     val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
     val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
-    val backdropPath = state.detail?.backdropPath
-    val imagePath = backdropPath?.takeIf { it.isNotBlank() } ?: state.detail?.posterPath
-    val usingBackdrop = !backdropPath.isNullOrBlank()
-    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.34f)
-        .dp
-        .coerceIn(220.dp, 320.dp)
+    val posterPath = state.detail?.posterPath
+    val imagePath = posterPath?.takeIf { it.isNotBlank() } ?: state.detail?.backdropPath
+    val usingPoster = !posterPath.isNullOrBlank()
+    val background = MaterialTheme.colorScheme.background
+
+    val tags = buildList {
+        state.movieYear?.let { add(it.toString()) }
+        state.detail?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+        state.detail?.genres
+            ?.map { it.name.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.forEach { add(it) }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(heroHeight)
-            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+            .aspectRatio(9f / 16f)
     ) {
         RemoteImage(
             path = imagePath,
-            baseUrl = if (usingBackdrop) BACKDROP_BASE else POSTER_BASE,
+            baseUrl = if (usingPoster) POSTER_BASE else BACKDROP_BASE,
             contentDescription = title,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.matchParentSize(),
             placeholderIcon = Icons.Outlined.Movie,
-            iconSize = 50.dp
+            iconSize = 52.dp
         )
 
+        // 底部较长的渐变：从透明自然过渡到页面背景色，让竖版海报柔和地融入内容区。
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.54f)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0x44000000),
-                            Color(0xBB000000),
-                            Color(0xF012141C)
-                        )
+                        0.0f to Color.Transparent,
+                        0.22f to background.copy(alpha = 0.30f),
+                        0.42f to background.copy(alpha = 0.78f),
+                        0.58f to background,
+                        1.0f to background
                     )
                 )
         )
 
+        // 片名和标签位于已渐变为页面背景的区域，使用页面文字颜色；不再叠加黑色遮罩。
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 20.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -433,51 +432,56 @@ private fun DetailHero(state: DetailUiState) {
                 Text(
                     text = originalTitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFD7D4E6),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            if (tags.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tags.forEach { tag ->
+                        HeroTag(text = tag)
+                    }
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 8.dp, top = 6.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.35f))
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                tint = Color.White
+            )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BasicInfoTags(state: DetailUiState) {
-    val tags = buildList {
-        state.movieYear?.let { add(it.toString()) }
-        state.detail?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
-        state.detail?.genres
-            ?.map { it.name.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.forEach { add(it) }
-    }
-
-    if (tags.isEmpty()) return
-
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        tags.forEach { tag ->
-            InfoTag(text = tag)
-        }
-    }
-}
-
-@Composable
-private fun InfoTag(text: String) {
+private fun HeroTag(text: String) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
     }
@@ -494,85 +498,73 @@ private fun DetailMeta(state: DetailUiState) {
     val voteCount = state.detail?.voteCount ?: 0
     val overview = state.detail?.overview.orEmpty().trim()
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (rating > 0.0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = extraColors.rating
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "TMDB 评分",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = String.format(Locale.US, "%.1f", rating),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-
-                if (rating > 0.0) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(extraColors.ratingBackground)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = extraColors.rating
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = String.format(Locale.US, "%.1f", rating),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extraColors.rating,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (voteCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "$voteCount 人评分",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "暂无评分",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = if (voteCount > 0) {
+                        "TMDB 评分 · $voteCount 人评分"
+                    } else {
+                        "TMDB 评分"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
+        } else {
             Text(
-                text = overview.ifBlank { "暂无剧情简介" },
+                text = "暂无 TMDB 评分",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (overview.isBlank()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onBackground
-                },
-                maxLines = if (overviewExpanded) Int.MAX_VALUE else 5,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
 
-            if (overview.length > 120) {
-                TextButton(
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = overview.ifBlank { "暂无剧情简介" },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (overview.isBlank()) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            },
+            maxLines = if (overviewExpanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (overview.length > 120) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(
                     onClick = { overviewExpanded = !overviewExpanded },
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Text(
-                        text = if (overviewExpanded) "收起" else "展开简介",
-                        style = MaterialTheme.typography.labelMedium
+                    Icon(
+                        imageVector = if (overviewExpanded) {
+                            Icons.Outlined.ExpandLess
+                        } else {
+                            Icons.Outlined.ExpandMore
+                        },
+                        contentDescription = if (overviewExpanded) "收起简介" else "展开简介",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -599,13 +591,19 @@ private fun CastSection(
             SectionTitle("演员")
             Spacer(modifier = Modifier.weight(1f))
             if (canExpand) {
-                TextButton(
+                IconButton(
                     onClick = { expanded = !expanded },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Text(
-                        text = if (expanded) "收起" else "展开全部",
-                        style = MaterialTheme.typography.labelMedium
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Outlined.ExpandLess
+                        } else {
+                            Icons.Outlined.ExpandMore
+                        },
+                        contentDescription = if (expanded) "收起演员" else "展开全部演员",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -636,7 +634,7 @@ private fun CastSection(
             else -> {
                 val visible = if (expanded) cast else cast.take(COLLAPSED_CAST_COUNT)
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
                     visible.forEachIndexed { index, member ->
@@ -710,13 +708,19 @@ private fun DirectorSection(
             SectionTitle("导演")
             Spacer(modifier = Modifier.weight(1f))
             if (directors.size > 1) {
-                TextButton(
+                IconButton(
                     onClick = { expanded = !expanded },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Text(
-                        text = if (expanded) "收起" else "展开全部",
-                        style = MaterialTheme.typography.labelMedium
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Outlined.ExpandLess
+                        } else {
+                            Icons.Outlined.ExpandMore
+                        },
+                        contentDescription = if (expanded) "收起导演" else "展开全部导演",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -818,7 +822,7 @@ private fun SimilarSection(
     Column(modifier = Modifier.fillMaxWidth()) {
         SectionTitle("相似电影")
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         when {
             state.isLoadingSimilar && movies.isEmpty() -> {
@@ -869,7 +873,6 @@ private fun SimilarMovieCard(
     Column(
         modifier = Modifier
             .width(112.dp)
-            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         RemoteImage(
@@ -878,8 +881,8 @@ private fun SimilarMovieCard(
             contentDescription = movie.title,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp)),
+                .aspectRatio(9f / 16f)
+                .clip(RoundedCornerShape(10.dp)),
             placeholderIcon = Icons.Outlined.Movie,
             iconSize = 28.dp
         )
@@ -900,7 +903,7 @@ private fun SimilarMovieCard(
             Icon(
                 imageVector = Icons.Rounded.Star,
                 contentDescription = null,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(12.dp),
                 tint = extraColors.rating
             )
             Spacer(modifier = Modifier.width(3.dp))
@@ -911,7 +914,7 @@ private fun SimilarMovieCard(
                     "暂无评分"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = extraColors.rating
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -929,12 +932,9 @@ private fun SourceSectionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "片源线路",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            SectionTitle("片源线路")
             if (state.matches.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "命中 ${state.matches.size} 个条目 · 共 ${state.allSources.size} 条线路",
                     style = MaterialTheme.typography.bodySmall,
@@ -1107,11 +1107,22 @@ private fun EpisodeSelector(
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onBackground
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }
 
 @Composable
@@ -1155,6 +1166,45 @@ private fun SectionError(
         )
         TextButton(onClick = onRetry) {
             Text("重试", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun SoftNoticeCard(
+    title: String,
+    message: String,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+            ) {
+                Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
