@@ -574,6 +574,7 @@ private fun DetailMeta(state: DetailUiState) {
 
 /* ------------------------------ 演员 ------------------------------ */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CastSection(
     state: DetailUiState,
@@ -631,8 +632,20 @@ private fun CastSection(
                 )
             }
 
+            expanded -> {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    cast.forEach { member ->
+                        CastCard(member = member)
+                    }
+                }
+            }
+
             else -> {
-                val visible = if (expanded) cast else cast.take(COLLAPSED_CAST_COUNT)
+                val visible = cast.take(COLLAPSED_CAST_COUNT)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
