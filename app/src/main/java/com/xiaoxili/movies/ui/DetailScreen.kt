@@ -893,6 +893,7 @@ private fun SimilarMovieCard(
             text = movie.title.ifBlank { movie.originalTitle }.ifBlank { "未命名影片" },
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
