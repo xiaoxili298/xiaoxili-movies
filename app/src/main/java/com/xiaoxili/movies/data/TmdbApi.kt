@@ -80,8 +80,27 @@ class TmdbApi(
 
     suspend fun movieDetail(movieId: Int): TmdbMovieDetail {
         return execute(
-            request("movie/$movieId", linkedMapOf("append_to_response" to "")),
+            request("movie/$movieId", emptyMap()),
             TmdbMovieDetail.serializer()
+        )
+    }
+
+    /** 演员与主创：GET movie/{movie_id}/credits。 */
+    suspend fun movieCredits(movieId: Int): TmdbCreditsResponse {
+        return execute(
+            request("movie/$movieId/credits", emptyMap()),
+            TmdbCreditsResponse.serializer()
+        )
+    }
+
+    /** 相似电影：GET movie/{movie_id}/similar，复用现有分页模型。 */
+    suspend fun similarMovies(movieId: Int, page: Int = 1): TmdbPagedResponse<TmdbMovieSummary> {
+        val params = linkedMapOf(
+            "page" to page.coerceAtLeast(1).toString()
+        )
+        return execute(
+            request("movie/$movieId/similar", params),
+            TmdbPagedResponse.serializer(TmdbMovieSummary.serializer())
         )
     }
 
@@ -117,10 +136,12 @@ class TmdbApi(
             throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
         }
 
+        // 保持原有判断规则：v4 Token 为 JWT（两段点号或 eyJ 开头）。
+        val isBearerToken = key.count { it == '.' } == 2 || key.startsWith("eyJ")
+
         val builder: HttpUrl.Builder = config.tmdbBaseUrl.toHttpUrl().newBuilder()
             .addPathSegments(path.trimStart('/'))
             .addQueryParameter("language", config.tmdbLanguage)
-            .addQueryParameter("api_key", key)
 
         extraParams.forEach { (name, value) ->
             if (value.isNotEmpty()) {
@@ -128,15 +149,19 @@ class TmdbApi(
             }
         }
 
+        // v3 API Key 才进入查询参数；v4 Token 绝不进入 URL。
+        if (!isBearerToken) {
+            builder.addQueryParameter("api_key", key)
+        }
+
         val requestBuilder = Request.Builder()
             .url(builder.build())
             .header("Accept", "application/json")
             .header("User-Agent", "XiaoxiliMovies/${BuildConfig.VERSION_NAME} (Android)")
 
-        // v4 Bearer Token（JWT）必须走 Authorization 头，而不是 api_key 参数。
-        if (key.count { it == '.' } == 2 || key.startsWith("eyJ")) {
+        // v4 Bearer Token 只走 Authorization 头。
+        if (isBearerToken) {
             requestBuilder.header("Authorization", "Bearer $key")
-            return requestBuilder.url(builder.build().newBuilder().removeAllQueryParameters("api_key").build()).build()
         }
 
         return requestBuilder.build()
