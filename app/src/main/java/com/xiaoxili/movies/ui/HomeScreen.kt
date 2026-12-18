@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AssistChip
@@ -38,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -77,7 +79,8 @@ private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
-    onMovieClick: (TmdbMovieSummary) -> Unit
+    onMovieClick: (TmdbMovieSummary) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val state by viewModel.homeState.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -144,6 +147,7 @@ fun HomeScreen(
                     onYearSelect = viewModel::setYear,
                     onRegionSelect = viewModel::setRegion,
                     onResetFilter = viewModel::resetFilter,
+                    onOpenSettings = onOpenSettings,
                     genreOptions = viewModel.genreOptions.map { it.label to it.id },
                     yearOptions = viewModel.yearOptions,
                     regionOptions = viewModel.regionOptions.map { it.label to it.code }
@@ -216,6 +220,7 @@ private fun HomeHeader(
     onYearSelect: (Int?) -> Unit,
     onRegionSelect: (String?) -> Unit,
     onResetFilter: () -> Unit,
+    onOpenSettings: () -> Unit,
     genreOptions: List<Pair<String, Int?>>,
     yearOptions: List<Int>,
     regionOptions: List<Pair<String, String?>>
@@ -236,6 +241,14 @@ private fun HomeHeader(
                     text = "只收录已上映影片 · 选片后再聚合找片源",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "设置",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
