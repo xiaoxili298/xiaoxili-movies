@@ -1,6 +1,7 @@
 package com.xiaoxili.movies.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Star
@@ -53,11 +58,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -65,10 +73,15 @@ import com.xiaoxili.movies.CmsSourceRef
 import com.xiaoxili.movies.DetailUiState
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.PlaybackRequest
+import com.xiaoxili.movies.data.TmdbCastMember
+import com.xiaoxili.movies.data.TmdbCrewMember
+import com.xiaoxili.movies.data.TmdbMovieSummary
 import java.util.Locale
 
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
+private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
+private const val COLLAPSED_CAST_COUNT = 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,9 +89,15 @@ fun DetailScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
+    onSimilarClick: (TmdbMovieSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.detailState.collectAsState()
+    val listState: LazyListState = remember(state.movieId) { LazyListState() }
+    val detailReady = state.detail != null &&
+        !state.isLoadingDetail &&
+        state.detailError == null &&
+        !state.unreleased
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -107,119 +126,189 @@ fun DetailScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { DetailHero(state = state) }
-
-            item { DetailMeta(state = state) }
-
-            if (state.isLoadingDetail) {
-                item { LoadingCard("正在获取影片详情…") }
+            item(key = "hero") {
+                DetailHero(state = state)
             }
 
-            state.detailError?.let { message ->
-                item {
-                    ErrorCard(
-                        message = message,
-                        actionLabel = "重新加载",
-                        onAction = viewModel::retryDetail
-                    )
+            item(key = "info-tags") {
+                PaddedSection {
+                    BasicInfoTags(state = state)
+                }
+            }
+
+            if (state.detail != null && !state.unreleased) {
+                item(key = "meta") {
+                    PaddedSection {
+                        DetailMeta(state = state)
+                    }
+                }
+            }
+
+            if (state.isLoadingDetail) {
+                item(key = "detail-loading") {
+                    PaddedSection {
+                        LoadingCard("正在获取影片详情…")
+                    }
+                }
+            }
+
+            val detailError = state.detailError
+            if (detailError != null) {
+                item(key = "detail-error") {
+                    PaddedSection {
+                        ErrorCard(
+                            message = detailError,
+                            actionLabel = "重新加载",
+                            onAction = viewModel::retryDetail
+                        )
+                    }
                 }
             }
 
             if (state.unreleased) {
-                item {
-                    InfoCard(
-                        title = "该影片尚未上映",
-                        message = "未上映影片不提供片源搜索与播放，请等正式上映后再来。",
-                        tone = InfoTone.Warning
-                    )
+                item(key = "unreleased") {
+                    PaddedSection {
+                        InfoCard(
+                            title = "该影片尚未上映",
+                            message = "未上映影片不提供片源搜索与播放，请等正式上映后再来。",
+                            tone = InfoTone.Warning
+                        )
+                    }
                 }
             }
 
-            if (!state.unreleased && !state.isLoadingDetail && state.detailError == null) {
-                item {
-                    SourceSectionHeader(
-                        state = state,
-                        onSearch = viewModel::retryCmsSearch
-                    )
+            if (detailReady) {
+                item(key = "cast") {
+                    PaddedSection {
+                        CastSection(
+                            state = state,
+                            onRetry = viewModel::retryCredits
+                        )
+                    }
+                }
+
+                item(key = "director") {
+                    PaddedSection {
+                        DirectorSection(
+                            state = state,
+                            onRetry = viewModel::retryCredits
+                        )
+                    }
+                }
+
+                item(key = "source-header") {
+                    PaddedSection {
+                        SourceSectionHeader(
+                            state = state,
+                            onSearch = viewModel::retryCmsSearch
+                        )
+                    }
                 }
 
                 when {
                     state.isSearchingSources -> {
-                        item { LoadingCard("正在聚合搜索采集站…") }
+                        item(key = "cms-loading") {
+                            PaddedSection {
+                                LoadingCard("正在聚合搜索采集站…")
+                            }
+                        }
                     }
 
                     state.cmsError != null -> {
-                        item {
-                            ErrorCard(
-                                message = state.cmsError.orEmpty(),
-                                actionLabel = "重新搜索",
-                                onAction = viewModel::retryCmsSearch
-                            )
+                        item(key = "cms-error") {
+                            PaddedSection {
+                                ErrorCard(
+                                    message = state.cmsError.orEmpty(),
+                                    actionLabel = "重新搜索",
+                                    onAction = viewModel::retryCmsSearch
+                                )
+                            }
                         }
                     }
 
                     state.cmsResult == null -> {
-                        item {
-                            InfoCard(
-                                title = "按片名 + 年份搜索片源",
-                                message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
-                                tone = InfoTone.Neutral
-                            )
+                        item(key = "cms-idle") {
+                            PaddedSection {
+                                InfoCard(
+                                    title = "按片名 + 年份搜索片源",
+                                    message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
+                                    tone = InfoTone.Neutral
+                                )
+                            }
                         }
                     }
 
                     state.matches.isEmpty() -> {
-                        item {
-                            InfoCard(
-                                title = "没有找到可用线路",
-                                message = buildString {
-                                    append("采集站未匹配到「")
-                                    append(state.movieTitle)
-                                    state.movieYear?.let { append(" ($it)") }
-                                    append("」的片源。可能是年份不一致或站点暂未收录。")
-                                    if (state.failedSites.isNotEmpty()) {
-                                        append("\n连接失败的站点：")
-                                        append(state.failedSites.joinToString("、"))
-                                    }
-                                },
-                                tone = InfoTone.Neutral
-                            )
+                        item(key = "cms-empty") {
+                            PaddedSection {
+                                InfoCard(
+                                    title = "没有找到可用线路",
+                                    message = buildString {
+                                        append("采集站未匹配到「")
+                                        append(state.movieTitle)
+                                        state.movieYear?.let { append(" ($it)") }
+                                        append("」的片源。可能是年份不一致或站点暂未收录。")
+                                        if (state.failedSites.isNotEmpty()) {
+                                            append("\n连接失败的站点：")
+                                            append(state.failedSites.joinToString("、"))
+                                        }
+                                    },
+                                    tone = InfoTone.Neutral
+                                )
+                            }
                         }
                     }
 
                     else -> {
-                        item {
-                            SourceSelector(
-                                state = state,
-                                onSelect = viewModel::selectSource
-                            )
-                        }
-
-                        item {
-                            EpisodeSelector(
-                                state = state,
-                                onEpisodeClick = { sourceIndex, episodeIndex ->
-                                    viewModel.playEpisode(sourceIndex, episodeIndex)
-                                    viewModel.playback.value?.let(onPlay)
-                                }
-                            )
-                        }
-
-                        if (state.failedSites.isNotEmpty()) {
-                            item {
-                                Text(
-                                    text = "部分站点连接失败：${state.failedSites.joinToString("、")}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        item(key = "source-selector") {
+                            PaddedSection {
+                                SourceSelector(
+                                    state = state,
+                                    onSelect = viewModel::selectSource
                                 )
                             }
                         }
+
+                        item(key = "episode-selector") {
+                            PaddedSection {
+                                EpisodeSelector(
+                                    state = state,
+                                    onEpisodeClick = { sourceIndex, episodeIndex ->
+                                        viewModel.playEpisode(sourceIndex, episodeIndex)
+                                        viewModel.playback.value?.let(onPlay)
+                                    }
+                                )
+                            }
+                        }
+
+                        if (state.failedSites.isNotEmpty()) {
+                            item(key = "cms-failed-sites") {
+                                PaddedSection {
+                                    Text(
+                                        text = "部分站点连接失败：${state.failedSites.joinToString("、")}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "similar-movies") {
+                    PaddedSection {
+                        SimilarSection(
+                            state = state,
+                            onRetry = viewModel::retrySimilar,
+                            onMovieClick = onSimilarClick
+                        )
                     }
                 }
             }
@@ -227,39 +316,86 @@ fun DetailScreen(
     }
 }
 
-/* ------------------------------ 顶部视觉 ------------------------------ */
+/* ------------------------------ 布局与图片工具 ------------------------------ */
+
+@Composable
+private fun PaddedSection(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        content()
+    }
+}
+
+private fun tmdbImageUrl(base: String, path: String?): String? {
+    if (path.isNullOrBlank()) return null
+    return if (path.startsWith("/")) "$base$path" else "$base/$path"
+}
+
+@Composable
+private fun RemoteImage(
+    path: String?,
+    baseUrl: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    placeholderIcon: ImageVector = Icons.Outlined.Movie,
+    iconSize: Dp = 32.dp
+) {
+    val placeholder = LocalCinemaColors.current.posterPlaceholder
+    val url = remember(path, baseUrl) { tmdbImageUrl(baseUrl, path) }
+
+    Box(
+        modifier = modifier.background(placeholder),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = placeholderIcon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(iconSize)
+        )
+        if (url != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(url)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/* ------------------------------ 背景图与基本资料 ------------------------------ */
 
 @Composable
 private fun DetailHero(state: DetailUiState) {
-    val extraColors = LocalCinemaColors.current
-    val backdropPath = state.detail?.backdropPath ?: state.detail?.posterPath
-    val usingBackdrop = !state.detail?.backdropPath.isNullOrBlank()
-    val imageUrl = remember(backdropPath, usingBackdrop) {
-        backdropPath
-            ?.takeIf { it.isNotBlank() }
-            ?.let { path ->
-                val base = if (usingBackdrop) BACKDROP_BASE else POSTER_BASE
-                if (path.startsWith("/")) "$base$path" else "$base/$path"
-            }
-    }
+    val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
+    val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
+    val backdropPath = state.detail?.backdropPath
+    val imagePath = backdropPath?.takeIf { it.isNotBlank() } ?: state.detail?.posterPath
+    val usingBackdrop = !backdropPath.isNullOrBlank()
+    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.34f)
+        .dp
+        .coerceIn(220.dp, 320.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(20.dp))
-            .background(extraColors.posterPlaceholder)
+            .height(heroHeight)
+            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(imageUrl)
-                .crossfade(true)
-                .build(),
-            contentDescription = state.movieTitle,
-            contentScale = ContentScale.Crop,
+        RemoteImage(
+            path = imagePath,
+            baseUrl = if (usingBackdrop) BACKDROP_BASE else POSTER_BASE,
+            contentDescription = title,
             modifier = Modifier.fillMaxSize(),
-            placeholder = ColorPainter(extraColors.posterPlaceholder),
-            error = ColorPainter(extraColors.posterPlaceholder)
+            placeholderIcon = Icons.Outlined.Movie,
+            iconSize = 50.dp
         )
 
         Box(
@@ -269,8 +405,9 @@ private fun DetailHero(state: DetailUiState) {
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0x66000000),
-                            Color(0xE6000000)
+                            Color(0x44000000),
+                            Color(0xBB000000),
+                            Color(0xF012141C)
                         )
                     )
                 )
@@ -280,42 +417,381 @@ private fun DetailHero(state: DetailUiState) {
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Text(
-                text = state.detail?.title?.ifBlank { state.movieTitle } ?: state.movieTitle,
+                text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 color = Color.White,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (originalTitle.isNotEmpty() && originalTitle != title) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = originalTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD7D4E6),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BasicInfoTags(state: DetailUiState) {
+    val tags = buildList {
+        state.movieYear?.let { add(it.toString()) }
+        state.detail?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+        state.detail?.genres
+            ?.map { it.name.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.forEach { add(it) }
+    }
+
+    if (tags.isEmpty()) return
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        tags.forEach { tag ->
+            InfoTag(text = tag)
+        }
+    }
+}
+
+@Composable
+private fun InfoTag(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1
+        )
+    }
+}
+
+/* ------------------------------ 评分与简介 ------------------------------ */
+
+@Composable
+private fun DetailMeta(state: DetailUiState) {
+    val extraColors = LocalCinemaColors.current
+    var overviewExpanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+
+    val rating = state.detail?.voteAverage ?: 0.0
+    val voteCount = state.detail?.voteCount ?: 0
+    val overview = state.detail?.overview.orEmpty().trim()
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                state.movieYear?.let { year ->
-                    Text(
-                        text = "$year",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD7D4E6)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
+                Text(
+                    text = "TMDB 评分",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(8.dp))
 
-                state.detail?.runtimeText?.takeIf { it.isNotBlank() }?.let { runtime ->
+                if (rating > 0.0) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(extraColors.ratingBackground)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = extraColors.rating
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = String.format(Locale.US, "%.1f", rating),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = extraColors.rating,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (voteCount > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$voteCount 人评分",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
                     Text(
-                        text = runtime,
+                        text = "暂无评分",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD7D4E6)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                 }
+            }
 
-                state.detail?.genreNames?.takeIf { it.isNotBlank() }?.let { genres ->
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = overview.ifBlank { "暂无剧情简介" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (overview.isBlank()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onBackground
+                },
+                maxLines = if (overviewExpanded) Int.MAX_VALUE else 5,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (overview.length > 120) {
+                TextButton(
+                    onClick = { overviewExpanded = !overviewExpanded },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                ) {
                     Text(
-                        text = genres,
+                        text = if (overviewExpanded) "收起" else "展开简介",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------ 演员 ------------------------------ */
+
+@Composable
+private fun CastSection(
+    state: DetailUiState,
+    onRetry: () -> Unit
+) {
+    var expanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    val cast = state.castMembers
+    val canExpand = cast.size > COLLAPSED_CAST_COUNT
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionTitle("演员")
+            Spacer(modifier = Modifier.weight(1f))
+            if (canExpand) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = if (expanded) "收起" else "展开全部",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        when {
+            state.isLoadingCredits && cast.isEmpty() -> {
+                SectionLoading("正在加载演员信息…")
+            }
+
+            state.creditsError != null && cast.isEmpty() -> {
+                SectionError(
+                    message = "演员信息加载失败：${state.creditsError.orEmpty()}",
+                    onRetry = onRetry
+                )
+            }
+
+            cast.isEmpty() -> {
+                Text(
+                    text = "暂无演员信息",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                val visible = if (expanded) cast else cast.take(COLLAPSED_CAST_COUNT)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    visible.forEachIndexed { index, member ->
+                        item(key = "cast-$index-${member.id}") {
+                            CastCard(member = member)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastCard(member: TmdbCastMember) {
+    Column(
+        modifier = Modifier.width(76.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        RemoteImage(
+            path = member.profilePath,
+            baseUrl = PROFILE_BASE,
+            contentDescription = member.name,
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape),
+            placeholderIcon = Icons.Outlined.Person,
+            iconSize = 30.dp
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = member.name.ifBlank { "未知演员" },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = member.character.ifBlank { "角色未知" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/* ------------------------------ 导演 ------------------------------ */
+
+@Composable
+private fun DirectorSection(
+    state: DetailUiState,
+    onRetry: () -> Unit
+) {
+    val directors = state.directors
+    val hasCreditsError = state.creditsError != null
+
+    // 没有导演数据且不在加载/报错时，不显示空白区域。
+    if (directors.isEmpty() && !state.isLoadingCredits && !hasCreditsError) return
+
+    var expanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionTitle("导演")
+            Spacer(modifier = Modifier.weight(1f))
+            if (directors.size > 1) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = if (expanded) "收起" else "展开全部",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        when {
+            state.isLoadingCredits && directors.isEmpty() -> {
+                SectionLoading("正在加载导演信息…")
+            }
+
+            hasCreditsError && directors.isEmpty() -> {
+                SectionError(
+                    message = "导演信息加载失败：${state.creditsError.orEmpty()}",
+                    onRetry = onRetry
+                )
+            }
+
+            directors.isEmpty() -> Unit
+
+            else -> {
+                val visible = if (expanded) directors else listOf(directors.first())
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    visible.forEach { director ->
+                        DirectorRow(
+                            director = director,
+                            detailed = expanded || directors.size == 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectorRow(
+    director: TmdbCrewMember,
+    detailed: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RemoteImage(
+            path = director.profilePath,
+            baseUrl = PROFILE_BASE,
+            contentDescription = director.name,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape),
+            placeholderIcon = Icons.Outlined.Person,
+            iconSize = 22.dp
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = director.name.ifBlank { "未知导演" },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (detailed) {
+                val info = listOf(director.job, director.department)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString(" · ")
+                if (info.isNotEmpty()) {
+                    Text(
+                        text = info,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD7D4E6),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -325,81 +801,118 @@ private fun DetailHero(state: DetailUiState) {
     }
 }
 
+/* ------------------------------ 相似电影 ------------------------------ */
+
 @Composable
-private fun DetailMeta(state: DetailUiState) {
-    val extraColors = LocalCinemaColors.current
-    var overviewExpanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+private fun SimilarSection(
+    state: DetailUiState,
+    onRetry: () -> Unit,
+    onMovieClick: (TmdbMovieSummary) -> Unit
+) {
+    val movies = remember(state.similarMovies, state.movieId) {
+        state.similarMovies.filter { movie ->
+            movie.id != state.movieId && movie.id > 0 && movie.isReleased
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val rating = state.detail?.voteAverage ?: 0.0
-            if (rating > 0.0) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(extraColors.ratingBackground)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = extraColors.rating
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = String.format(Locale.US, "%.1f", rating),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = extraColors.rating,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    state.detail?.voteCount?.takeIf { it > 0 }?.let { votes ->
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "(${votes})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = extraColors.rating
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
+        SectionTitle("相似电影")
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        when {
+            state.isLoadingSimilar && movies.isEmpty() -> {
+                SectionLoading("正在加载相似电影…")
             }
 
-            state.detail?.originalTitle?.takeIf {
-                it.isNotBlank() && it != state.detail?.title
-            }?.let { original ->
-                Text(
-                    text = original,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            state.similarError != null && movies.isEmpty() -> {
+                SectionError(
+                    message = "相似电影加载失败：${state.similarError.orEmpty()}",
+                    onRetry = onRetry
                 )
             }
-        }
 
-        val overview = state.detail?.overview.orEmpty().trim()
-        if (overview.isNotBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = overview,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = if (overviewExpanded) Int.MAX_VALUE else 5,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (overview.length > 120) {
-                TextButton(
-                    onClick = { overviewExpanded = !overviewExpanded },
-                    contentPadding = PaddingValues(0.dp)
+            movies.isEmpty() -> {
+                Text(
+                    text = "暂无相似电影",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    Text(
-                        text = if (overviewExpanded) "收起" else "展开简介",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    movies.forEachIndexed { index, movie ->
+                        item(key = "similar-$index-${movie.id}") {
+                            SimilarMovieCard(
+                                movie = movie,
+                                onClick = { onMovieClick(movie) }
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SimilarMovieCard(
+    movie: TmdbMovieSummary,
+    onClick: () -> Unit
+) {
+    val extraColors = LocalCinemaColors.current
+
+    Column(
+        modifier = Modifier
+            .width(112.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        RemoteImage(
+            path = movie.posterPath,
+            baseUrl = POSTER_BASE,
+            contentDescription = movie.title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(12.dp)),
+            placeholderIcon = Icons.Outlined.Movie,
+            iconSize = 28.dp
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = movie.title.ifBlank { movie.originalTitle }.ifBlank { "未命名影片" },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = extraColors.rating
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Text(
+                text = if (movie.voteAverage > 0.0) {
+                    String.format(Locale.US, "%.1f", movie.voteAverage)
+                } else {
+                    "暂无评分"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = extraColors.rating
+            )
         }
     }
 }
@@ -590,7 +1103,61 @@ private fun EpisodeSelector(
     }
 }
 
-/* ------------------------------ 通用状态 ------------------------------ */
+/* ------------------------------ 通用组件 ------------------------------ */
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onBackground
+    )
+}
+
+@Composable
+private fun SectionLoading(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SectionError(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        TextButton(onClick = onRetry) {
+            Text("重试", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
 
 private enum class InfoTone { Neutral, Warning }
 
