@@ -167,6 +167,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cmsJob: Job? = null
     private var creditsJob: Job? = null
     private var similarJob: Job? = null
+    /** 详情页返回栈：从相似电影进入新详情前，保存上一部电影的完整状态。 */
+    private val detailBackStack = mutableListOf<DetailUiState>()
 
     val genreOptions: List<GenreOption> = listOf(
         GenreOption("全部", null),
@@ -364,11 +366,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /* ------------------------------ 详情与聚合搜索 ------------------------------ */
 
     fun openMovie(movie: TmdbMovieSummary) {
+        detailBackStack.clear()
         startDetail(movie.id, movie.title, movie.releaseYear)
     }
 
     fun openMovieById(movieId: Int, title: String, year: Int?) {
+        detailBackStack.clear()
         startDetail(movieId, title, year)
+    }
+
+    /**
+     * 从当前详情页打开一部相似电影。
+     * 顺序必须是：先保存当前滚动位置，再把更新后的完整详情状态压栈，最后加载新电影。
+     */
+    fun openSimilarMovie(
+        sourceMovieId: Int,
+        movie: TmdbMovieSummary,
+        scrollIndex: Int,
+        scrollOffset: Int
+    ) {
+        if (movie.id <= 0 || movie.id == sourceMovieId) return
+        val current = _detailState.value
+        if (current.movieId != sourceMovieId) return
+        if (current.isLoadingDetail || current.detail == null) return
+        if (scrollIndex < 0 || scrollOffset < 0) return
+
+        // 先写入滚动位置，压栈时拿到的才是包含最新位置的完整状态。
+        saveDetailScrollPosition(sourceMovieId, scrollIndex, scrollOffset)
+        val savedState = _detailState.value
+        if (savedState.movieId != sourceMovieId) return
+
+        detailBackStack.add(savedState)
+        startDetail(movie.id, movie.title, movie.releaseYear)
+    }
+
+    /**
+     * 返回上一部相似电影。
+     * @return true 表示已恢复上一部详情；false 表示返回栈为空，应由页面返回首页。
+     */
+    fun backToPreviousDetail(): Boolean {
+        if (detailBackStack.isEmpty()) return false
+        val previous = detailBackStack.removeAt(detailBackStack.lastIndex)
+
+        // 先取消当前电影的请求，避免迟到结果覆盖恢复后的旧电影状态。
+        detailJob?.cancel()
+        cmsJob?.cancel()
+        creditsJob?.cancel()
+        similarJob?.cancel()
+
+        _detailState.value = previous
+
+        // 只恢复离开时仍在加载的任务；已经完成的数据保持原样，不重复请求。
+        val movieId = previous.movieId
+        if (movieId != null) {
+            if (previous.isLoadingCredits) {
+                loadCredits(movieId)
+            }
+            if (previous.isLoadingSimilar) {
+                loadSimilar(movieId)
+            }
+            if (previous.isSearchingSources) {
+                searchSources(
+                    movieId,
+                    previous.movieTitle,
+                    previous.detail?.originalTitle,
+                    previous.movieYear
+                )
+            }
+        }
+        return true
     }
 
     fun retryDetail() {
