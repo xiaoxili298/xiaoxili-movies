@@ -56,7 +56,11 @@ data class HomeUiState(
     val endReached: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val homeScrollIndex: Int = 0,
+    val homeScrollOffset: Int = 0,
+    /** 每次重置首页滚动位置时递增，用于拒绝旧页面迟到的保存回调。 */
+    val homeScrollResetVersion: Int = 0
 ) {
     val hasFilter: Boolean
         get() = filter.genreId != null || filter.year != null || filter.region != null
@@ -90,7 +94,9 @@ data class DetailUiState(
     val isLoadingSimilar: Boolean = false,
     val similarError: String? = null,
     val selectedSourceIndex: Int = 0,
-    val selectedEpisodeIndex: Int = 0
+    val selectedEpisodeIndex: Int = 0,
+    val detailScrollIndex: Int = 0,
+    val detailScrollOffset: Int = 0
 ) {
     val matches: List<CmsMatch>
         get() = cmsResult?.matches.orEmpty()
@@ -216,36 +222,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalPages = 1,
             endReached = false,
             error = null
-        )
-        refreshHome()
+        ).withHomeScrollReset()
+        loadHome(reset = true)
     }
 
     fun setGenre(genreId: Int?) {
         if (_homeState.value.filter.genreId == genreId) return
-        _homeState.value = _homeState.value.copy(filter = _homeState.value.filter.copy(genreId = genreId))
+        _homeState.value = _homeState.value
+            .copy(filter = _homeState.value.filter.copy(genreId = genreId))
+            .withHomeScrollReset()
         refreshAfterFilterChange()
     }
 
     fun setYear(year: Int?) {
         if (_homeState.value.filter.year == year) return
-        _homeState.value = _homeState.value.copy(filter = _homeState.value.filter.copy(year = year))
+        _homeState.value = _homeState.value
+            .copy(filter = _homeState.value.filter.copy(year = year))
+            .withHomeScrollReset()
         refreshAfterFilterChange()
     }
 
     fun setRegion(regionCode: String?) {
         if (_homeState.value.filter.region == regionCode) return
-        _homeState.value = _homeState.value.copy(filter = _homeState.value.filter.copy(region = regionCode))
+        _homeState.value = _homeState.value
+            .copy(filter = _homeState.value.filter.copy(region = regionCode))
+            .withHomeScrollReset()
         refreshAfterFilterChange()
     }
 
     fun resetFilter() {
         val current = _homeState.value.filter
         if (!current.hasAny()) return
-        _homeState.value = _homeState.value.copy(filter = MovieFilter())
+        _homeState.value = _homeState.value
+            .copy(filter = MovieFilter())
+            .withHomeScrollReset()
         refreshAfterFilterChange()
     }
 
     fun refreshHome() {
+        _homeState.value = _homeState.value.withHomeScrollReset()
         loadHome(reset = true)
     }
 
@@ -624,6 +639,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPlayback() {
         _playback.value = null
     }
+
+    /* ------------------------------ 页面滚动位置 ------------------------------ */
+
+    /**
+     * 保存首页网格滚动位置。
+     * Tab、筛选条件或重置版本已变化时忽略，避免旧页面的 onDispose 覆盖新位置。
+     */
+    fun saveHomeScrollPosition(
+        tab: HomeTab,
+        filter: MovieFilter,
+        resetVersion: Int,
+        index: Int,
+        offset: Int
+    ) {
+        if (index < 0 || offset < 0) return
+        val current = _homeState.value
+        if (current.tab != tab || current.filter != filter) return
+        if (current.homeScrollResetVersion != resetVersion) return
+        if (current.homeScrollIndex == index && current.homeScrollOffset == offset) return
+        _homeState.value = current.copy(
+            homeScrollIndex = index,
+            homeScrollOffset = offset
+        )
+    }
+
+    /** 保存详情页列表滚动位置；当前详情已切换到别的电影时忽略。 */
+    fun saveDetailScrollPosition(
+        movieId: Int,
+        index: Int,
+        offset: Int
+    ) {
+        if (index < 0 || offset < 0) return
+        val current = _detailState.value
+        if (current.movieId != movieId) return
+        if (current.detailScrollIndex == index && current.detailScrollOffset == offset) return
+        _detailState.value = current.copy(
+            detailScrollIndex = index,
+            detailScrollOffset = offset
+        )
+    }
+
+    private fun HomeUiState.withHomeScrollReset(): HomeUiState = copy(
+        homeScrollIndex = 0,
+        homeScrollOffset = 0,
+        homeScrollResetVersion = homeScrollResetVersion + 1
+    )
 
     /* ------------------------------ 工具 ------------------------------ */
 
