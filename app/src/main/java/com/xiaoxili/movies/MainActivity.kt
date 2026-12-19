@@ -54,6 +54,13 @@ class MainActivity : ComponentActivity() {
 private fun AppRoot(viewModel: MainViewModel) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
 
+    val handleDetailBack: () -> Unit = {
+        viewModel.clearPlayback()
+        if (!viewModel.backToPreviousDetail()) {
+            screen = AppScreen.HOME
+        }
+    }
+
     BackHandler(enabled = screen != AppScreen.HOME) {
         when (screen) {
             AppScreen.PLAYER -> {
@@ -62,8 +69,7 @@ private fun AppRoot(viewModel: MainViewModel) {
             }
 
             AppScreen.DETAIL -> {
-                viewModel.clearPlayback()
-                screen = AppScreen.HOME
+                handleDetailBack()
             }
 
             AppScreen.SETTINGS -> {
@@ -98,16 +104,9 @@ private fun AppRoot(viewModel: MainViewModel) {
         AppScreen.DETAIL -> {
             DetailScreen(
                 viewModel = viewModel,
-                onBack = {
-                    viewModel.clearPlayback()
-                    screen = AppScreen.HOME
-                },
+                onBack = handleDetailBack,
                 onPlay = {
                     screen = AppScreen.PLAYER
-                },
-                onSimilarClick = { movie ->
-                    viewModel.openMovie(movie)
-                    screen = AppScreen.DETAIL
                 }
             )
         }
