@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,11 +91,27 @@ fun DetailScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
-    onSimilarClick: (TmdbMovieSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.detailState.collectAsState()
-    val listState: LazyListState = remember(state.movieId) { LazyListState() }
+    val listState: LazyListState = remember(state.movieId) {
+        LazyListState(
+            firstVisibleItemIndex = state.detailScrollIndex,
+            firstVisibleItemScrollOffset = state.detailScrollOffset
+        )
+    }
+    DisposableEffect(state.movieId, listState) {
+        val movieId = state.movieId
+        onDispose {
+            if (movieId != null) {
+                viewModel.saveDetailScrollPosition(
+                    movieId = movieId,
+                    index = listState.firstVisibleItemIndex,
+                    offset = listState.firstVisibleItemScrollOffset
+                )
+            }
+        }
+    }
     val detailReady = state.detail != null &&
         !state.isLoadingDetail &&
         state.detailError == null &&
@@ -271,7 +288,17 @@ fun DetailScreen(
                         SimilarSection(
                             state = state,
                             onRetry = viewModel::retrySimilar,
-                            onMovieClick = onSimilarClick
+                            onMovieClick = { movie ->
+                                val sourceMovieId = state.movieId
+                                if (sourceMovieId != null) {
+                                    viewModel.openSimilarMovie(
+                                        sourceMovieId = sourceMovieId,
+                                        movie = movie,
+                                        scrollIndex = listState.firstVisibleItemIndex,
+                                        scrollOffset = listState.firstVisibleItemScrollOffset
+                                    )
+                                }
+                            }
                         )
                     }
                 }
