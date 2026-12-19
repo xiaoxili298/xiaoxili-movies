@@ -47,9 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,7 +87,29 @@ fun HomeScreen(
     val state by viewModel.homeState.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var filterExpanded by rememberSaveable { mutableStateOf(false) }
-    val gridState = rememberLazyGridState()
+    // 版本或首页身份变化时重建网格状态，并从 ViewModel 当前保存的位置开始。
+    val gridState = key(state.homeScrollResetVersion, state.tab, state.filter) {
+        rememberLazyGridState(
+            initialFirstVisibleItemIndex = state.homeScrollIndex,
+            initialFirstVisibleItemScrollOffset = state.homeScrollOffset
+        )
+    }
+
+    // 只在离开页面或身份变化时保存，不在滚动过程中持续写 StateFlow。
+    DisposableEffect(gridState, state.tab, state.filter, state.homeScrollResetVersion) {
+        val tab = state.tab
+        val filter = state.filter
+        val resetVersion = state.homeScrollResetVersion
+        onDispose {
+            viewModel.saveHomeScrollPosition(
+                tab = tab,
+                filter = filter,
+                resetVersion = resetVersion,
+                index = gridState.firstVisibleItemIndex,
+                offset = gridState.firstVisibleItemScrollOffset
+            )
+        }
+    }
 
     val filteredMovies = remember(state.movies, query) {
         val keyword = query.trim()
