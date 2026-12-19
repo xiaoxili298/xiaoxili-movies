@@ -28,13 +28,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +43,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -82,7 +82,8 @@ import java.util.Locale
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
-private const val COLLAPSED_CAST_COUNT = 4
+private const val CAST_PAGE_SIZE = 4
+private const val MAX_CAST_COUNT = 8
 
 @Composable
 fun DetailScreen(
@@ -242,10 +243,6 @@ fun DetailScreen(
                                         append(state.movieTitle)
                                         state.movieYear?.let { append(" ($it)") }
                                         append("」的片源。可能是年份不一致或站点暂未收录。")
-                                        if (state.failedSites.isNotEmpty()) {
-                                            append("\n连接失败的站点：")
-                                            append(state.failedSites.joinToString("、"))
-                                        }
                                     },
                                     tone = InfoTone.Neutral
                                 )
@@ -264,18 +261,6 @@ fun DetailScreen(
                                         viewModel.playback.value?.let(onPlay)
                                     }
                                 )
-                            }
-                        }
-
-                        if (state.failedSites.isNotEmpty()) {
-                            item(key = "cms-failed-sites") {
-                                PaddedSection {
-                                    Text(
-                                        text = "部分站点连接失败：${state.failedSites.joinToString("、")}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
                         }
                     }
@@ -567,15 +552,19 @@ private fun DetailMeta(state: DetailUiState) {
 
 /* ------------------------------ 演员 ------------------------------ */
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CastSection(
     state: DetailUiState,
     onRetry: () -> Unit
 ) {
-    var expanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
-    val cast = state.castMembers
-    val canExpand = cast.size > COLLAPSED_CAST_COUNT
+    var castPage by rememberSaveable(state.movieId) { mutableStateOf(0) }
+    val cast = state.castMembers.take(MAX_CAST_COUNT)
+    val pageCount = if (cast.isEmpty()) {
+        0
+    } else {
+        (cast.size + CAST_PAGE_SIZE - 1) / CAST_PAGE_SIZE
+    }
+    val currentPage = castPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -584,20 +573,27 @@ private fun CastSection(
         ) {
             SectionTitle("演员")
             Spacer(modifier = Modifier.weight(1f))
-            if (canExpand) {
+            if (pageCount > 1) {
                 IconButton(
-                    onClick = { expanded = !expanded },
+                    onClick = { castPage = currentPage - 1 },
+                    enabled = currentPage > 0,
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = if (expanded) {
-                            Icons.Outlined.ExpandLess
-                        } else {
-                            Icons.Outlined.ExpandMore
-                        },
-                        contentDescription = if (expanded) "收起演员" else "展开全部演员",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = Icons.Outlined.ChevronLeft,
+                        contentDescription = "上一页演员",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { castPage = currentPage + 1 },
+                    enabled = currentPage < pageCount - 1,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = "下一页演员",
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -625,28 +621,23 @@ private fun CastSection(
                 )
             }
 
-            expanded -> {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    cast.forEach { member ->
-                        CastCard(member = member)
-                    }
-                }
-            }
-
             else -> {
-                val visible = cast.take(COLLAPSED_CAST_COUNT)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                val start = currentPage * CAST_PAGE_SIZE
+                val pageMembers = cast.drop(start).take(CAST_PAGE_SIZE)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    visible.forEachIndexed { index, member ->
-                        item(key = "cast-$index-${member.id}") {
+                    pageMembers.forEach { member ->
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
                             CastCard(member = member)
                         }
+                    }
+                    repeat(CAST_PAGE_SIZE - pageMembers.size) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -961,54 +952,38 @@ private fun SourceSectionHeader(
     state: DetailUiState,
     onSearch: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("片源线路")
-            if (state.matches.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "命中 ${state.matches.size} 个条目 · 共 ${state.allSources.size} 条线路",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        when {
-            state.isSearchingSources -> {
+            Spacer(modifier = Modifier.width(4.dp))
+            if (state.isSearchingSources) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
-            }
-
-            state.cmsResult == null -> {
-                Button(onClick = onSearch) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("搜索片源")
-                }
-            }
-
-            else -> {
-                OutlinedButton(onClick = onSearch) {
+            } else {
+                IconButton(
+                    onClick = onSearch,
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = "搜索片源",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("重新搜索")
                 }
             }
+        }
+
+        if (state.matches.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "命中 ${state.matches.size} 个条目 · 共 ${state.allSources.size} 条线路",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
