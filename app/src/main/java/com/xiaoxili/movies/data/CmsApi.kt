@@ -497,3 +497,13 @@ data class CmsMatch(
     val episodeTotal: Int
         get() = playSources.sumOf { it.episodeCount }
 }
+
+data class CmsSearchResult(
+    val matches: List<CmsMatch>,
+    val failedSites: List<String>
+) {
+    val isEmpty: Boolean
+        get() = matches.isEmpty()
+}
+
+class CmsException(message: String) : Exception(message)
