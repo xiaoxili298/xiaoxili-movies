@@ -1,5 +1,6 @@
 package com.xiaoxili.movies.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,8 +38,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +61,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -253,19 +254,11 @@ fun DetailScreen(
                     }
 
                     else -> {
-                        item(key = "source-selector") {
+                        item(key = "source-card") {
                             PaddedSection {
-                                SourceSelector(
+                                SourceCard(
                                     state = state,
-                                    onSelect = viewModel::selectSource
-                                )
-                            }
-                        }
-
-                        item(key = "episode-selector") {
-                            PaddedSection {
-                                EpisodeSelector(
-                                    state = state,
+                                    onSelect = viewModel::selectSource,
                                     onEpisodeClick = { sourceIndex, episodeIndex ->
                                         viewModel.playEpisode(sourceIndex, episodeIndex)
                                         viewModel.playback.value?.let(onPlay)
@@ -937,6 +930,33 @@ private fun SimilarMovieCard(
 /* ------------------------------ 片源区域 ------------------------------ */
 
 @Composable
+private fun SourceCard(
+    state: DetailUiState,
+    onSelect: (Int) -> Unit,
+    onEpisodeClick: (Int, Int) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            SourceSelector(state = state, onSelect = onSelect)
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            EpisodeSelector(state = state, onEpisodeClick = onEpisodeClick)
+        }
+    }
+}
+
+@Composable
 private fun SourceSectionHeader(
     state: DetailUiState,
     onSearch: () -> Unit
@@ -1013,39 +1033,96 @@ private fun SourceSelector(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            sources.forEachIndexed { index, ref ->
-                FilterChip(
-                    selected = state.selectedSourceIndex == index,
-                    onClick = { onSelect(index) },
-                    label = {
-                        Text(
-                            text = "线路 ${index + 1} · ${ref.match.siteHost}",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    )
+            sources.forEachIndexed { index, _ ->
+                SourceLineButton(
+                    label = "线路 ${index + 1}",
+                    isSelected = state.selectedSourceIndex == index,
+                    onClick = { onSelect(index) }
                 )
             }
         }
 
         state.selectedSourceRef?.let { ref ->
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            SelectedSourceInfo(ref = ref)
+        }
+    }
+}
+
+@Composable
+private fun SelectedSourceInfo(ref: CmsSourceRef) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Text(
-                text = "${ref.source.name} · ${ref.source.episodeCount} 集 · ${ref.match.vodRemarks.ifBlank { "更新中" }}",
+                text = "${ref.source.name} · ${ref.match.siteHost}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "${ref.source.episodeCount} 集 · ${ref.match.vodRemarks.ifBlank { "更新中" }}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+@Composable
+private fun SourceLineButton(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .height(40.dp)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1057,6 +1134,7 @@ private fun EpisodeSelector(
     val selectedSourceIndex = state.selectedSourceIndex
     val ref = state.selectedSourceRef
     val episodes = ref?.source?.episodes.orEmpty()
+    val hasEpisodes = episodes.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1067,7 +1145,16 @@ private fun EpisodeSelector(
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = if (episodes.isEmpty()) "暂无剧集" else "共 ${episodes.size} 集",
+                text = if (hasEpisodes) "共 ${episodes.size} 集" else "暂无剧集",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (hasEpisodes) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "点击剧集直接播放",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1075,37 +1162,32 @@ private fun EpisodeSelector(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (episodes.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp)
-            ) {
-                episodes.forEachIndexed { index, episode ->
-                    item(key = "ep-$selectedSourceIndex-$index") {
-                        FilterChip(
-                            selected = state.selectedEpisodeIndex == index,
-                            onClick = { onEpisodeClick(selectedSourceIndex, index) },
-                            label = {
-                                Text(
-                                    text = episode.name.ifBlank { "第${index + 1}集" },
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        if (hasEpisodes) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                episodes.chunked(4).forEachIndexed { rowIndex, rowEpisodes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowEpisodes.forEachIndexed { columnIndex, episode ->
+                            val episodeIndex = rowIndex * 4 + columnIndex
+                            EpisodeButton(
+                                label = episode.name.ifBlank { "第${episodeIndex + 1}集" },
+                                isSelected = state.selectedEpisodeIndex == episodeIndex,
+                                onClick = { onEpisodeClick(selectedSourceIndex, episodeIndex) },
+                                modifier = Modifier.weight(1f)
                             )
-                        )
+                        }
+                        repeat(4 - rowEpisodes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (ref != null && episodes.isNotEmpty()) {
+        if (ref != null && hasEpisodes) {
+            Spacer(modifier = Modifier.height(12.dp))
             val episode = episodes.getOrNull(state.selectedEpisodeIndex) ?: episodes.first()
             Button(
                 onClick = { onEpisodeClick(selectedSourceIndex, state.selectedEpisodeIndex) },
@@ -1113,6 +1195,55 @@ private fun EpisodeSelector(
             ) {
                 Text("播放 ${episode.name.ifBlank { "第${state.selectedEpisodeIndex + 1}集" }}")
             }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeButton(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
