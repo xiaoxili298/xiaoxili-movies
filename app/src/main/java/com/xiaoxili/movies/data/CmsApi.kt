@@ -20,6 +20,190 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/* --------------------------- 匹配与过滤规则 --------------------------- */
+
+/**
+ * 分类、备注、片名附加信息中的非正片标记。
+ * 片名本身如果恰好包含这些字眼（例如影片名就叫《幕后玩家》），不会仅凭这一点被排除：
+ * 片名只检查“搜索片名之外多出来的部分”。
+ */
+private val NON_MAIN_MARKERS = listOf(
+    "解说",
+    "讲解",
+    "影评",
+    "吐槽",
+    "速看",
+    "混剪",
+    "剪辑",
+    "盘点",
+    "预告",
+    "花絮",
+    "幕后",
+    "片段",
+    "特辑"
+)
+
+/**
+ * 简介/正文里只认明确的“非正片自称”短语，不使用单独的“解说”“电影解说”等词，
+ * 避免正常影片简介偶然提到“电影解说员”“解说”等字眼时被误删。
+ */
+private val NON_MAIN_DESCRIPTION_MARKERS = listOf(
+    "解说视频",
+    "本期解说",
+    "本视频解说",
+    "本片解说",
+    "原创解说",
+    "影评解说",
+    "解说电影",
+    "解说影视",
+    "电影讲解",
+    "影视讲解",
+    "剧情讲解",
+    "影视混剪",
+    "混剪视频",
+    "影视剪辑",
+    "剪辑视频",
+    "精彩片段合集",
+    "预告片",
+    "幕后花絮视频"
+)
+
+/**
+ * 正常正片片名末尾常见的版本/画质/语言标签。
+ * 只有这些附加信息时才允许片名带额外后缀，像“流浪地球2”“流浪地球之xxx”不会通过。
+ */
+private val SAFE_TITLE_TAGS = listOf(
+    "国语",
+    "普通话",
+    "粤语",
+    "英语",
+    "日语",
+    "韩语",
+    "原声",
+    "原版",
+    "国粤",
+    "双语",
+    "中字",
+    "中文字幕",
+    "英文字幕",
+    "中英",
+    "中英双字",
+    "中英字幕",
+    "双字",
+    "英字",
+    "简体",
+    "繁体",
+    "简中",
+    "繁中",
+    "简体中文",
+    "繁体中文",
+    "简繁字幕",
+    "字幕",
+    "配音",
+    "国配",
+    "高清",
+    "超清",
+    "标清",
+    "蓝光",
+    "原盘",
+    "蓝光原盘",
+    "4k",
+    "8k",
+    "1080p",
+    "720p",
+    "480p",
+    "hd",
+    "bd",
+    "bdrip",
+    "bluray",
+    "remux",
+    "webdl",
+    "webrip",
+    "hdtv",
+    "dvd",
+    "hdrip",
+    "tc",
+    "ts",
+    "cam",
+    "hdr",
+    "hdr10",
+    "dv",
+    "dovi",
+    "10bit",
+    "8bit",
+    "hevc",
+    "x265",
+    "x264",
+    "aac",
+    "dts",
+    "atmos",
+    "imax",
+    "3d",
+    "2d",
+    "枪版",
+    "抢先版",
+    "完整版",
+    "未删减",
+    "未删减版",
+    "无删减",
+    "未剪切",
+    "导演剪辑版",
+    "导演剪辑",
+    "加长版",
+    "加长",
+    "特别版",
+    "纪念版",
+    "修复版",
+    "修复",
+    "重制版",
+    "重映版",
+    "重映",
+    "完整",
+    "版",
+    "正片"
+).sortedByDescending { it.length }
+
+private fun containsNonMainMarker(rawText: String, markers: List<String>): Boolean {
+    if (rawText.isBlank()) return false
+    val normalized = CmsApi.normalizeForMatch(rawText)
+    return markers.any { normalized.contains(it) }
+}
+
+private fun String.withoutSafeTitleTags(): String {
+    var text = this
+    for (tag in SAFE_TITLE_TAGS) {
+        text = text.replace(tag, "")
+    }
+    return text
+}
+
+/**
+ * 先去掉“导演剪辑版”等正常版本标签，再检查非正片标记，
+ * 避免把正常的“导演剪辑版”误判成影视剪辑。
+ */
+private fun containsNonMainMarkerIgnoringSafeTags(rawText: String, markers: List<String>): Boolean {
+    if (rawText.isBlank()) return false
+    val normalized = CmsApi.normalizeForMatch(rawText).withoutSafeTitleTags()
+    return markers.any { normalized.contains(it) }
+}
+
+/** 返回候选片名中除去搜索关键词之后多出来的部分；不包含搜索词时返回 null。 */
+private fun extractTitleExtra(candidate: String, keyword: String): String? {
+    if (keyword.isEmpty()) return null
+    val index = candidate.indexOf(keyword)
+    if (index < 0) return null
+    return candidate.removeRange(index, index + keyword.length)
+}
+
+private fun isSafeTitleVariant(candidate: String, keyword: String, year: Int): Boolean {
+    val extra = extractTitleExtra(candidate, keyword) ?: return false
+    if (extra.isEmpty()) return false
+    val cleaned = extra
+        .replaceFirst(year.toString(), "")
+        .withoutSafeTitleTags()
+    return cleaned.isEmpty()
+}
+
 /**
  * 纯苹果CMS v10 JSON 采集站聚合搜索。
  * 只按「片名 + 年份」查询，不做站内推荐；多站点并发，单个站点超时/报错直接跳过。
@@ -207,22 +391,49 @@ class CmsApi(
             vodYear = vodYear,
             vodPic = vodPic,
             vodRemarks = vodRemarks,
-            playSources = playableSources
+            playSources = playableSources,
+            typeName = typeName,
+            vodBlurb = vodBlurb,
+            vodContent = vodContent
         )
     }
 
     private fun CmsMatch.matches(normalizedKeyword: String, year: Int?): Boolean {
         if (normalizedKeyword.isEmpty()) return false
-        val nameHit = normalizedName == normalizedKeyword ||
-            (normalizedKeyword.length >= 2 && normalizedName.contains(normalizedKeyword))
-        if (!nameHit) return false
+        if (isNonMainContent(normalizedKeyword)) return false
 
         val itemYear = yearValue
-        if (year != null) {
-            if (itemYear != null && itemYear != year) return false
-            if (itemYear == null && normalizedName != normalizedKeyword) return false
+        // 搜索年份明确且条目年份也明确时，不一致必须排除。
+        if (year != null && itemYear != null && itemYear != year) return false
+
+        // 标准片名完全一致时保留，允许条目缺少年份（年份缺失时已采用完全匹配）。
+        if (normalizedName == normalizedKeyword) return true
+
+        // 搜索年份或条目年份缺失时，只接受完全一致的片名，避免近名影片混入。
+        if (year == null || itemYear == null) return false
+
+        return isSafeTitleVariant(normalizedName, normalizedKeyword, year)
+    }
+
+    /**
+     * 非正片判定集中在这里。
+     * 分类、备注、片名附加信息优先；简介/正文只识别明确的非正片短语。
+     * 不看演员、导演、评分、集数，也不看播放 URL，避免误删正常正片。
+     */
+    private fun CmsMatch.isNonMainContent(normalizedKeyword: String): Boolean {
+        if (containsNonMainMarker(typeName, NON_MAIN_MARKERS)) return true
+        if (containsNonMainMarkerIgnoringSafeTags(vodRemarks, NON_MAIN_MARKERS)) return true
+
+        val titleExtra = extractTitleExtra(normalizedName, normalizedKeyword)
+        if (titleExtra != null &&
+            containsNonMainMarkerIgnoringSafeTags(titleExtra, NON_MAIN_MARKERS)
+        ) {
+            return true
         }
-        return true
+
+        if (containsNonMainMarker(vodBlurb, NON_MAIN_DESCRIPTION_MARKERS)) return true
+        if (containsNonMainMarker(vodContent, NON_MAIN_DESCRIPTION_MARKERS)) return true
+        return false
     }
 
     companion object {
@@ -269,7 +480,10 @@ data class CmsMatch(
     val vodYear: String,
     val vodPic: String,
     val vodRemarks: String,
-    val playSources: List<PlaySource>
+    val playSources: List<PlaySource>,
+    val typeName: String = "",
+    val vodBlurb: String = "",
+    val vodContent: String = ""
 ) {
     val normalizedName: String
         get() = CmsApi.normalizeForMatch(vodName)
@@ -283,13 +497,3 @@ data class CmsMatch(
     val episodeTotal: Int
         get() = playSources.sumOf { it.episodeCount }
 }
-
-data class CmsSearchResult(
-    val matches: List<CmsMatch>,
-    val failedSites: List<String>
-) {
-    val isEmpty: Boolean
-        get() = matches.isEmpty()
-}
-
-class CmsException(message: String) : Exception(message)
