@@ -1,9 +1,17 @@
 package com.xiaoxili.movies.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,20 +61,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +116,7 @@ fun DetailScreen(
 ) {
     val state by viewModel.detailState.collectAsState()
     val playback by viewModel.playback.collectAsState()
+    val hasPlayback = playback != null
     var playerFullscreen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(playback) {
@@ -110,7 +131,7 @@ fun DetailScreen(
     }
 
     // 内嵌播放时系统返回先关闭播放器；全屏时由播放器组件处理返回并退出全屏。
-    BackHandler(enabled = playback != null && !playerFullscreen) {
+    BackHandler(enabled = hasPlayback && !playerFullscreen) {
         closePlayback()
     }
 
@@ -137,28 +158,196 @@ fun DetailScreen(
         state.detailError == null &&
         !state.unreleased
 
+    // 播放期间限制列表最多滚动到 Hero 片名区域贴住播放器下方。
+    val heroHeights = remember { mutableStateMapOf<Int, Int>() }
+    val titleAreaHeights = remember { mutableStateMapOf<Int, Int>() }
+    val heroHeightPx = state.movieId?.let { heroHeights[it] } ?: 0
+    val titleAreaHeightPx = state.movieId?.let { titleAreaHeights[it] } ?: 0
+    val limitReady = heroHeightPx > 0 && titleAreaHeightPx > 0
+    val maxScrollPx = (heroHeightPx - titleAreaHeightPx).coerceAtLeast(0)
+
+    // 拖动由 NestedScrollConnection.onPreScroll 限位；惯性滚动由自定义 FlingBehavior
+    // 在每一帧把正向位移裁剪到剩余可滚动距离，并在到达边界时结束 fling、不返还残余速度。
+    val defaultFlingBehavior = ScrollableDefaults.flingBehavior()
+    val limitActiveState = rememberUpdatedState(hasPlayback && limitReady)
+    val maxScrollState = rememberUpdatedState(maxScrollPx)
+    val listStateForFling = rememberUpdatedState(listState)
+    val limitedFlingBehavior = remember(defaultFlingBehavior) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val parentScope = this
+                if (!limitActiveState.value) {
+                    return with(defaultFlingBehavior) {
+                        parentScope.performFling(initialVelocity)
+                    }
+                }
+
+                val currentListState = listStateForFling.value
+                val maxScroll = maxScrollState.value
+                val index = currentListState.firstVisibleItemIndex
+                val offset = currentListState.firstVisibleItemScrollOffset
+                var remainingForward = if (index > 0) {
+                    0f
+                } else {
+                    (maxScroll - offset).coerceAtLeast(0).toFloat()
+                }
+
+                if (initialVelocity > 0f && remainingForward <= 0f) {
+                    return 0f
+                }
+
+                var stoppedAtLimit = false
+                val clampScope = object : ScrollScope {
+                    override fun scrollBy(pixels: Float): Float {
+                        if (!limitActiveState.value) {
+                            return parentScope.scrollBy(pixels)
+                        }
+                        if (pixels <= 0f) {
+                            return parentScope.scrollBy(pixels)
+                        }
+                        if (remainingForward <= 0f) {
+                            stoppedAtLimit = true
+                            return 0f
+                        }
+
+                        val allowed = minOf(pixels, remainingForward)
+                        val consumed = parentScope.scrollBy(allowed)
+                        if (consumed < allowed - 0.5f) {
+                            stoppedAtLimit = true
+                        }
+                        remainingForward = (remainingForward - consumed).coerceAtLeast(0f)
+                        if (remainingForward <= 0f) {
+                            stoppedAtLimit = true
+                        }
+                        return consumed
+                    }
+                }
+
+                val leftover = with(defaultFlingBehavior) {
+                    clampScope.performFling(initialVelocity)
+                }
+                // 返回 0 残余速度，避免 overscroll 在自定义边界处触发回弹。
+                return if (stoppedAtLimit) 0f else leftover
+            }
+        }
+    }
+
+    val scrollLimitConnection = remember(
+        listState,
+        hasPlayback,
+        limitReady,
+        maxScrollPx
+    ) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (!hasPlayback || !limitReady || available.y >= 0f) {
+                    return Offset.Zero
+                }
+
+                // 索引 > 0 说明已经越过片名边界，禁止继续向深处滚动。
+                if (listState.firstVisibleItemIndex > 0) {
+                    return Offset(0f, available.y)
+                }
+
+                val currentOffset = listState.firstVisibleItemScrollOffset
+                val remaining = (maxScrollPx - currentOffset)
+                    .coerceAtLeast(0)
+                    .toFloat()
+                val distance = -available.y
+                if (distance <= remaining) {
+                    return Offset.Zero
+                }
+
+                // 只消费超出上限的位移，剩余部分仍交给 LazyColumn 正常滚动。
+                return Offset(0f, -(distance - remaining))
+            }
+        }
+    }
+
+    LaunchedEffect(hasPlayback, limitReady, maxScrollPx, playerFullscreen) {
+        if (!hasPlayback || !limitReady || playerFullscreen) return@LaunchedEffect
+        val index = listState.firstVisibleItemIndex
+        val offset = listState.firstVisibleItemScrollOffset
+        if (index > 0 || offset > maxScrollPx) {
+            listState.animateScrollToItem(index = 0, scrollOffset = maxScrollPx)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(scrollLimitConnection)
     ) {
-        val embeddedVideoHeight = maxWidth * 9f / 16f
-        val hasPlayback = playback != null
+        val density = LocalDensity.current
+        val liveStatusBarInset = with(density) {
+            WindowInsets.statusBars.getTop(this).toDp()
+        }
+        // 内嵌 16:9 高度按短边计算，横屏全屏期间也保持稳定。
+        val liveVideoHeight = minOf(maxWidth, maxHeight) * 9f / 16f
+        var embeddedStatusBarInset by remember { mutableStateOf(liveStatusBarInset) }
+        var embeddedVideoHeight by remember { mutableStateOf(liveVideoHeight) }
+        val isPortrait = LocalConfiguration.current.orientation ==
+            Configuration.ORIENTATION_PORTRAIT
+
+        SideEffect {
+            if (!playerFullscreen) {
+                if (embeddedVideoHeight != liveVideoHeight) {
+                    embeddedVideoHeight = liveVideoHeight
+                }
+                if (isPortrait && embeddedStatusBarInset != liveStatusBarInset) {
+                    embeddedStatusBarInset = liveStatusBarInset
+                }
+            }
+        }
+
+        val animatedVideoHeight by animateDpAsState(
+            targetValue = if (hasPlayback) embeddedVideoHeight else 0.dp,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "embeddedPlayerHeight"
+        )
+        val revealAlpha by animateFloatAsState(
+            targetValue = if (hasPlayback) 1f else 0f,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "embeddedPlayerFade"
+        )
+        val playerRegionHeight = embeddedStatusBarInset + animatedVideoHeight
+        val listTopPadding = if (hasPlayback) playerRegionHeight else 0.dp
 
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (hasPlayback) embeddedVideoHeight else 0.dp)
+                .padding(top = listTopPadding)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            flingBehavior = limitedFlingBehavior
         ) {
             item(key = "hero") {
                 DetailHero(
                     state = state,
                     onBack = onBack,
-                    applyStatusBarPadding = !hasPlayback
+                    applyStatusBarPadding = !hasPlayback,
+                    onHeroHeightChanged = { height ->
+                        if (!playerFullscreen) {
+                            val movieId = state.movieId
+                            if (movieId != null && heroHeights[movieId] != height) {
+                                heroHeights[movieId] = height
+                            }
+                        }
+                    },
+                    onTitleAreaHeightChanged = { height ->
+                        if (!playerFullscreen) {
+                            val movieId = state.movieId
+                            if (movieId != null && titleAreaHeights[movieId] != height) {
+                                titleAreaHeights[movieId] = height
+                            }
+                        }
+                    }
                 )
             }
 
@@ -334,6 +523,7 @@ fun DetailScreen(
             PlayerPane(
                 request = currentPlayback,
                 isFullscreen = playerFullscreen,
+                topInset = if (playerFullscreen) 0.dp else embeddedStatusBarInset,
                 onToggleFullscreen = { playerFullscreen = !playerFullscreen },
                 onClose = closePlayback,
                 modifier = if (playerFullscreen) {
@@ -341,10 +531,24 @@ fun DetailScreen(
                 } else {
                     Modifier
                         .fillMaxWidth()
-                        .height(embeddedVideoHeight)
+                        .height(playerRegionHeight)
                         .align(Alignment.TopStart)
                 }
             )
+
+            if (!playerFullscreen && revealAlpha < 1f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(playerRegionHeight)
+                        .background(
+                            Color.Black.copy(
+                                alpha = (1f - revealAlpha).coerceIn(0f, 1f)
+                            )
+                        )
+                )
+            }
         }
     }
 }
@@ -410,7 +614,9 @@ private fun RemoteImage(
 private fun DetailHero(
     state: DetailUiState,
     onBack: () -> Unit,
-    applyStatusBarPadding: Boolean = true
+    applyStatusBarPadding: Boolean = true,
+    onHeroHeightChanged: (Int) -> Unit = {},
+    onTitleAreaHeightChanged: (Int) -> Unit = {}
 ) {
     val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
     val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
@@ -432,6 +638,7 @@ private fun DetailHero(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(9f / 16f)
+            .onSizeChanged { onHeroHeightChanged(it.height) }
     ) {
         RemoteImage(
             path = imagePath,
@@ -464,6 +671,7 @@ private fun DetailHero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
+                .onSizeChanged { onTitleAreaHeightChanged(it.height) }
                 .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 20.dp)
         ) {
             Text(
