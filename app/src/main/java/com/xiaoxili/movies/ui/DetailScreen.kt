@@ -1,10 +1,12 @@
 package com.xiaoxili.movies.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -48,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +77,6 @@ import coil.request.ImageRequest
 import com.xiaoxili.movies.CmsSourceRef
 import com.xiaoxili.movies.DetailUiState
 import com.xiaoxili.movies.MainViewModel
-import com.xiaoxili.movies.PlaybackRequest
 import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCrewMember
 import com.xiaoxili.movies.data.TmdbMovieSummary
@@ -90,10 +92,28 @@ private const val MAX_CAST_COUNT = 8
 fun DetailScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onPlay: (PlaybackRequest) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.detailState.collectAsState()
+    val playback by viewModel.playback.collectAsState()
+    var playerFullscreen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(playback) {
+        if (playback == null) {
+            playerFullscreen = false
+        }
+    }
+
+    val closePlayback: () -> Unit = {
+        playerFullscreen = false
+        viewModel.clearPlayback()
+    }
+
+    // 内嵌播放时系统返回先关闭播放器；全屏时由播放器组件处理返回并退出全屏。
+    BackHandler(enabled = playback != null && !playerFullscreen) {
+        closePlayback()
+    }
+
     val listState: LazyListState = remember(state.movieId) {
         LazyListState(
             firstVisibleItemIndex = state.detailScrollIndex,
@@ -117,15 +137,19 @@ fun DetailScreen(
         state.detailError == null &&
         !state.unreleased
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        val embeddedVideoHeight = maxWidth * 9f / 16f
+        val hasPlayback = playback != null
+
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .padding(top = if (hasPlayback) embeddedVideoHeight else 0.dp)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -133,7 +157,8 @@ fun DetailScreen(
             item(key = "hero") {
                 DetailHero(
                     state = state,
-                    onBack = onBack
+                    onBack = onBack,
+                    applyStatusBarPadding = !hasPlayback
                 )
             }
 
@@ -275,7 +300,6 @@ fun DetailScreen(
                                     onSelect = viewModel::selectSource,
                                     onEpisodeClick = { sourceIndex, episodeIndex ->
                                         viewModel.playEpisode(sourceIndex, episodeIndex)
-                                        viewModel.playback.value?.let(onPlay)
                                     }
                                 )
                             }
@@ -303,6 +327,24 @@ fun DetailScreen(
                     }
                 }
             }
+        }
+
+        val currentPlayback = playback
+        if (currentPlayback != null) {
+            PlayerPane(
+                request = currentPlayback,
+                isFullscreen = playerFullscreen,
+                onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                onClose = closePlayback,
+                modifier = if (playerFullscreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(embeddedVideoHeight)
+                        .align(Alignment.TopStart)
+                }
+            )
         }
     }
 }
@@ -367,7 +409,8 @@ private fun RemoteImage(
 @Composable
 private fun DetailHero(
     state: DetailUiState,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    applyStatusBarPadding: Boolean = true
 ) {
     val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
     val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
@@ -460,7 +503,7 @@ private fun DetailHero(
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .statusBarsPadding()
+                .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
                 .padding(start = 8.dp, top = 6.dp)
                 .size(44.dp)
                 .clip(CircleShape)
