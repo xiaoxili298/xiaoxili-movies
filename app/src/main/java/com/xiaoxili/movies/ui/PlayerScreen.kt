@@ -229,7 +229,9 @@ fun PlayerPane(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-            controller.show(WindowInsetsCompat.Type.systemBars())
+            // 内嵌播放时也隐藏状态栏，退出全屏时只恢复导航栏。
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+            controller.show(WindowInsetsCompat.Type.navigationBars())
         }
     }
 
@@ -717,25 +719,6 @@ private fun PlayerControlBar(
                 ) { onInteraction() }
                 .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatTime(currentPositionMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 6.dp)
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = formatTime(durationMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(end = 6.dp)
-                )
-            }
-
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.align(Alignment.Center),
@@ -791,6 +774,8 @@ private fun PlayerControlBar(
         }
 
         PlayerProgressBar(
+            currentPositionMs = currentPositionMs,
+            durationMs = durationMs,
             progressFraction = progressFraction,
             bufferedFraction = bufferedFraction,
             enabled = durationMs > 0L,
@@ -804,6 +789,8 @@ private fun PlayerControlBar(
 
 @Composable
 private fun PlayerProgressBar(
+    currentPositionMs: Long,
+    durationMs: Long,
     progressFraction: Float,
     bufferedFraction: Float,
     enabled: Boolean,
@@ -813,15 +800,15 @@ private fun PlayerProgressBar(
     modifier: Modifier = Modifier
 ) {
     val playedColor = Color.White
-    val bufferedColor = Color.White.copy(alpha = 0.30f)
-    val trackColor = Color.White.copy(alpha = 0.16f)
+    val bufferedColor = Color.White.copy(alpha = 0.55f)
+    val trackColor = Color.White.copy(alpha = 0.30f)
     val currentOnSeekPreview by rememberUpdatedState(onSeekPreview)
     val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
 
-    Canvas(
+    Box(
         modifier = modifier
-            .height(28.dp)
+            .height(32.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -855,34 +842,71 @@ private fun PlayerProgressBar(
                 }
             }
     ) {
-        val lineHeight = 3.dp.toPx()
-        val lineTop = size.height - lineHeight
-        val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val lineHeight = 5.dp.toPx()
+            val lineTop = size.height - lineHeight - 4.dp.toPx()
+            val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
 
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(0f, lineTop),
-            size = Size(size.width, lineHeight),
-            cornerRadius = radius
-        )
-
-        val buffered = bufferedFraction.coerceIn(0f, 1f)
-        if (buffered > 0f) {
             drawRoundRect(
-                color = bufferedColor,
+                color = trackColor,
                 topLeft = Offset(0f, lineTop),
-                size = Size(size.width * buffered, lineHeight),
+                size = Size(size.width, lineHeight),
                 cornerRadius = radius
             )
+
+            val buffered = bufferedFraction.coerceIn(0f, 1f)
+            if (buffered > 0f) {
+                drawRoundRect(
+                    color = bufferedColor,
+                    topLeft = Offset(0f, lineTop),
+                    size = Size(size.width * buffered, lineHeight),
+                    cornerRadius = radius
+                )
+            }
+
+            val played = progressFraction.coerceIn(0f, 1f)
+            if (played > 0f) {
+                drawRoundRect(
+                    color = playedColor,
+                    topLeft = Offset(0f, lineTop),
+                    size = Size(size.width * played, lineHeight),
+                    cornerRadius = radius
+                )
+            }
+
+            if (enabled) {
+                val thumbRadius = 6.dp.toPx()
+                val thumbX = (size.width * played).coerceIn(
+                    thumbRadius,
+                    (size.width - thumbRadius).coerceAtLeast(thumbRadius)
+                )
+                drawCircle(
+                    color = playedColor,
+                    radius = thumbRadius,
+                    center = Offset(thumbX, lineTop + lineHeight / 2f)
+                )
+            }
         }
 
-        val played = progressFraction.coerceIn(0f, 1f)
-        if (played > 0f) {
-            drawRoundRect(
-                color = playedColor,
-                topLeft = Offset(0f, lineTop),
-                size = Size(size.width * played, lineHeight),
-                cornerRadius = radius
+        // 时间文字与进度条叠放在同一区域，使时长贴近进度条。
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatTime(currentPositionMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = formatTime(durationMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
             )
         }
     }
