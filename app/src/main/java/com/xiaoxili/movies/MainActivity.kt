@@ -18,14 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.xiaoxili.movies.ui.DetailScreen
 import com.xiaoxili.movies.ui.HomeScreen
-import com.xiaoxili.movies.ui.PlayerScreen
 import com.xiaoxili.movies.ui.SettingsScreen
 import com.xiaoxili.movies.ui.XiaoxiliTheme
 
 enum class AppScreen {
     HOME,
     DETAIL,
-    PLAYER,
     SETTINGS
 }
 
@@ -46,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // 播放器由 PlayerScreen 的 DisposableEffect 在离开页面时释放。
+        // 内嵌播放器随详情页离开组合时释放。
     }
 }
 
@@ -63,11 +61,6 @@ private fun AppRoot(viewModel: MainViewModel) {
 
     BackHandler(enabled = screen != AppScreen.HOME) {
         when (screen) {
-            AppScreen.PLAYER -> {
-                viewModel.clearPlayback()
-                screen = AppScreen.DETAIL
-            }
-
             AppScreen.DETAIL -> {
                 handleDetailBack()
             }
@@ -104,20 +97,7 @@ private fun AppRoot(viewModel: MainViewModel) {
         AppScreen.DETAIL -> {
             DetailScreen(
                 viewModel = viewModel,
-                onBack = handleDetailBack,
-                onPlay = {
-                    screen = AppScreen.PLAYER
-                }
-            )
-        }
-
-        AppScreen.PLAYER -> {
-            PlayerScreen(
-                viewModel = viewModel,
-                onBack = {
-                    viewModel.clearPlayback()
-                    screen = AppScreen.DETAIL
-                }
+                onBack = handleDetailBack
             )
         }
 
