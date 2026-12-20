@@ -169,14 +169,15 @@ fun DetailScreen(
     // 拖动由 NestedScrollConnection.onPreScroll 限位；惯性滚动由自定义 FlingBehavior
     // 在每一帧把正向位移裁剪到剩余可滚动距离，并在到达边界时结束 fling、不返还残余速度。
     val defaultFlingBehavior = ScrollableDefaults.flingBehavior()
-    val limitActiveState = rememberUpdatedState(hasPlayback && limitReady)
+    val hasPlaybackState = rememberUpdatedState(hasPlayback)
+    val limitReadyState = rememberUpdatedState(limitReady)
     val maxScrollState = rememberUpdatedState(maxScrollPx)
     val listStateForFling = rememberUpdatedState(listState)
     val limitedFlingBehavior = remember(defaultFlingBehavior) {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
                 val parentScope = this
-                if (!limitActiveState.value) {
+                if (!hasPlaybackState.value) {
                     return with(defaultFlingBehavior) {
                         parentScope.performFling(initialVelocity)
                     }
@@ -186,6 +187,11 @@ fun DetailScreen(
                 val maxScroll = maxScrollState.value
                 val index = currentListState.firstVisibleItemIndex
                 val offset = currentListState.firstVisibleItemScrollOffset
+                if (index == 0 && !limitReadyState.value) {
+                    return with(defaultFlingBehavior) {
+                        parentScope.performFling(initialVelocity)
+                    }
+                }
                 var remainingForward = if (index > 0) {
                     0f
                 } else {
@@ -199,7 +205,7 @@ fun DetailScreen(
                 var stoppedAtLimit = false
                 val clampScope = object : ScrollScope {
                     override fun scrollBy(pixels: Float): Float {
-                        if (!limitActiveState.value) {
+                        if (!hasPlaybackState.value) {
                             return parentScope.scrollBy(pixels)
                         }
                         if (pixels <= 0f) {
@@ -243,13 +249,16 @@ fun DetailScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (!hasPlayback || !limitReady || available.y >= 0f) {
+                if (!hasPlayback || available.y >= 0f) {
                     return Offset.Zero
                 }
 
                 // 索引 > 0 说明已经越过片名边界，禁止继续向深处滚动。
                 if (listState.firstVisibleItemIndex > 0) {
                     return Offset(0f, available.y)
+                }
+                if (!limitReady) {
+                    return Offset.Zero
                 }
 
                 val currentOffset = listState.firstVisibleItemScrollOffset
@@ -264,15 +273,6 @@ fun DetailScreen(
                 // 只消费超出上限的位移，剩余部分仍交给 LazyColumn 正常滚动。
                 return Offset(0f, -(distance - remaining))
             }
-        }
-    }
-
-    LaunchedEffect(hasPlayback, limitReady, maxScrollPx, playerFullscreen) {
-        if (!hasPlayback || !limitReady || playerFullscreen) return@LaunchedEffect
-        val index = listState.firstVisibleItemIndex
-        val offset = listState.firstVisibleItemScrollOffset
-        if (index > 0 || offset > maxScrollPx) {
-            listState.animateScrollToItem(index = 0, scrollOffset = maxScrollPx)
         }
     }
 
