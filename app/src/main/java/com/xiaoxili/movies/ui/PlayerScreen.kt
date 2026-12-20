@@ -6,9 +6,12 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,8 +44,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,17 +55,23 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -105,6 +112,7 @@ private const val SEEK_STEP_MS = 10_000L
 fun PlayerPane(
     request: PlaybackRequest,
     isFullscreen: Boolean,
+    topInset: Dp,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,7 +131,9 @@ fun PlayerPane(
     val invalidUrl = playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)
     if (invalidUrl) {
         Box(
-            modifier = modifier.background(Color.Black),
+            modifier = modifier
+                .background(Color.Black)
+                .padding(top = topInset),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -266,6 +276,7 @@ fun PlayerPane(
     var playbackState by remember(exoPlayer) { mutableIntStateOf(Player.STATE_IDLE) }
     var durationMs by remember(exoPlayer) { mutableLongStateOf(0L) }
     var positionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
     var seekPositionMs by remember(exoPlayer) { mutableStateOf<Long?>(null) }
     var controlsVisible by remember(exoPlayer) { mutableStateOf(true) }
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
@@ -332,6 +343,7 @@ fun PlayerPane(
     LaunchedEffect(exoPlayer) {
         while (isActive) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             val duration = exoPlayer.duration
             if (duration > 0L) {
                 durationMs = duration
@@ -348,12 +360,14 @@ fun PlayerPane(
         playbackState,
         errorMessage,
         isFullscreen,
-        infoExpanded
+        infoExpanded,
+        seekPositionMs
     ) {
         if (
             controlsVisible &&
             isPlaying &&
             errorMessage == null &&
+            seekPositionMs == null &&
             !(isFullscreen && infoExpanded)
         ) {
             delay(CONTROLS_AUTO_HIDE_MS)
@@ -379,8 +393,13 @@ fun PlayerPane(
 
     val maxDurationMs = durationMs.coerceAtLeast(0L)
     val displayPositionMs = (seekPositionMs ?: positionMs).coerceIn(0L, maxDurationMs)
-    val sliderFraction = if (maxDurationMs > 0L) {
+    val progressFraction = if (maxDurationMs > 0L) {
         displayPositionMs.toFloat() / maxDurationMs.toFloat()
+    } else {
+        0f
+    }
+    val bufferedFraction = if (maxDurationMs > 0L) {
+        bufferedPositionMs.toFloat() / maxDurationMs.toFloat()
     } else {
         0f
     }
@@ -412,7 +431,12 @@ fun PlayerPane(
 
     /* ------------------------------ 播放器界面 ------------------------------ */
 
-    Box(modifier = modifier.background(Color.Black)) {
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .clipToBounds()
+            .padding(top = topInset)
+    ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -483,21 +507,26 @@ fun PlayerPane(
                 isFullscreen = isFullscreen,
                 currentPositionMs = displayPositionMs,
                 durationMs = maxDurationMs,
-                sliderFraction = sliderFraction,
-                onSliderChange = { fraction ->
+                progressFraction = progressFraction,
+                bufferedFraction = bufferedFraction,
+                onSeekPreview = { fraction ->
                     if (maxDurationMs > 0L) {
                         seekPositionMs = (fraction * maxDurationMs).toLong()
                             .coerceIn(0L, maxDurationMs)
                         controlsTick++
                     }
                 },
-                onSliderChangeFinished = {
-                    val target = seekPositionMs
-                    if (target != null && maxDurationMs > 0L) {
-                        val safeTarget = target.coerceIn(0L, maxDurationMs)
+                onSeekCommit = { fraction ->
+                    if (maxDurationMs > 0L) {
+                        val safeTarget = (fraction * maxDurationMs).toLong()
+                            .coerceIn(0L, maxDurationMs)
                         exoPlayer.seekTo(safeTarget)
                         positionMs = safeTarget
+                        seekPositionMs = null
                     }
+                    controlsTick++
+                },
+                onSeekCancel = {
                     seekPositionMs = null
                     controlsTick++
                 },
@@ -600,7 +629,7 @@ private fun PlayerTopBar(
                     )
                 )
             )
-            .statusBarsPadding()
+            .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -654,9 +683,11 @@ private fun PlayerControlBar(
     isFullscreen: Boolean,
     currentPositionMs: Long,
     durationMs: Long,
-    sliderFraction: Float,
-    onSliderChange: (Float) -> Unit,
-    onSliderChangeFinished: () -> Unit,
+    progressFraction: Float,
+    bufferedFraction: Float,
+    onSeekPreview: (Float) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    onSeekCancel: () -> Unit,
     onRewind: () -> Unit,
     onPlayPause: () -> Unit,
     onForward: () -> Unit,
@@ -676,96 +707,183 @@ private fun PlayerControlBar(
                     )
                 )
             )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) { onInteraction() }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
+                ) { onInteraction() }
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = formatTime(currentPositionMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(start = 6.dp)
-            )
-            Slider(
-                value = sliderFraction.coerceIn(0f, 1f),
-                onValueChange = onSliderChange,
-                onValueChangeFinished = onSliderChangeFinished,
-                enabled = durationMs > 0L,
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.35f)
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-            )
-            Text(
-                text = formatTime(durationMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(end = 6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatTime(currentPositionMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = formatTime(durationMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    IconButton(
+                        onClick = onRewind,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Replay10,
+                            contentDescription = "快退10秒",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = onPlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onForward,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Forward10,
+                            contentDescription = "快进10秒",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerProgressBar(
+            progressFraction = progressFraction,
+            bufferedFraction = bufferedFraction,
+            enabled = durationMs > 0L,
+            onSeekPreview = onSeekPreview,
+            onSeekCommit = onSeekCommit,
+            onSeekCancel = onSeekCancel,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun PlayerProgressBar(
+    progressFraction: Float,
+    bufferedFraction: Float,
+    enabled: Boolean,
+    onSeekPreview: (Float) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    onSeekCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playedColor = Color.White
+    val bufferedColor = Color.White.copy(alpha = 0.30f)
+    val trackColor = Color.White.copy(alpha = 0.16f)
+    val currentOnSeekPreview by rememberUpdatedState(onSeekPreview)
+    val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
+    val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
+
+    Canvas(
+        modifier = modifier
+            .height(28.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val width = size.width.toFloat()
+                    if (width <= 0f) return@awaitEachGesture
+
+                    fun fractionAt(x: Float): Float = (x / width).coerceIn(0f, 1f)
+
+                    down.consume()
+                    var lastFraction = fractionAt(down.position.x)
+                    currentOnSeekPreview(lastFraction)
+                    var committed = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        lastFraction = fractionAt(change.position.x)
+                        currentOnSeekPreview(lastFraction)
+                        if (!change.pressed) {
+                            currentOnSeekCommit(lastFraction)
+                            committed = true
+                            break
+                        }
+                    }
+
+                    if (!committed) {
+                        currentOnSeekCancel()
+                    }
+                }
+            }
+    ) {
+        val lineHeight = 3.dp.toPx()
+        val lineTop = size.height - lineHeight
+        val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
+
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(0f, lineTop),
+            size = Size(size.width, lineHeight),
+            cornerRadius = radius
+        )
+
+        val buffered = bufferedFraction.coerceIn(0f, 1f)
+        if (buffered > 0f) {
+            drawRoundRect(
+                color = bufferedColor,
+                topLeft = Offset(0f, lineTop),
+                size = Size(size.width * buffered, lineHeight),
+                cornerRadius = radius
             )
         }
 
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.align(Alignment.Center),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                IconButton(
-                    onClick = onRewind,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Replay10,
-                        contentDescription = "快退10秒",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.22f),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onPlayPause),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onForward,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Forward10,
-                        contentDescription = "快进10秒",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+        val played = progressFraction.coerceIn(0f, 1f)
+        if (played > 0f) {
+            drawRoundRect(
+                color = playedColor,
+                topLeft = Offset(0f, lineTop),
+                size = Size(size.width * played, lineHeight),
+                cornerRadius = radius
+            )
         }
     }
 }
