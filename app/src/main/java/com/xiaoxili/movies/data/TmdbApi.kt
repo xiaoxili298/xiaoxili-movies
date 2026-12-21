@@ -24,7 +24,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * TMDB 数据源：只负责“已上映影片”的列表与筛选，不掺采集站推荐内容。
+ * TMDB 数据源：电影/电视剧列表与筛选，不掺采集站推荐内容。
  * 鉴权同时兼容 v3 API Key（query 参数）和 v4 Bearer Token（JWT）。
  */
 class TmdbApi(
@@ -32,7 +32,7 @@ class TmdbApi(
     private val client: OkHttpClient = defaultClient()
 ) {
 
-    /* --------------------------- 列表接口 --------------------------- */
+    /* --------------------------- 电影列表接口 --------------------------- */
 
     suspend fun nowPlayingMovies(page: Int = 1, region: String = "CN"): TmdbPagedResponse<TmdbMovieSummary> {
         val params = linkedMapOf(
@@ -53,8 +53,7 @@ class TmdbApi(
     }
 
     /**
-     * 分类筛选：类型 / 年份 / 地区，走 discover。
-     * primary_release_date.lte=今天，确保不返回未上映影片。
+     * 电影分类筛选：类型 / 年份 / 地区，走 discover。
      */
     suspend fun discoverMovies(filter: TmdbFilter, page: Int = 1): TmdbPagedResponse<TmdbMovieSummary> {
         val params = linkedMapOf(
@@ -76,7 +75,45 @@ class TmdbApi(
         return execute(request("discover/movie", params), TmdbPagedResponse.serializer(TmdbMovieSummary.serializer()))
     }
 
-    /* --------------------------- 详情接口 --------------------------- */
+    /* --------------------------- 电视剧列表接口 --------------------------- */
+
+    suspend fun popularTv(page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
+        val params = linkedMapOf("page" to page.coerceAtLeast(1).toString())
+        return execute(request("tv/popular", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
+    }
+
+    suspend fun onTheAirTv(page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
+        val params = linkedMapOf("page" to page.coerceAtLeast(1).toString())
+        return execute(request("tv/on_the_air", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
+    }
+
+    suspend fun topRatedTv(page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
+        val params = linkedMapOf("page" to page.coerceAtLeast(1).toString())
+        return execute(request("tv/top_rated", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
+    }
+
+    /**
+     * 电视剧分类筛选：类型 / 年份 / 地区，走 discover。
+     */
+    suspend fun discoverTv(filter: TmdbFilter, page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
+        val params = linkedMapOf(
+            "page" to page.coerceAtLeast(1).toString(),
+            "sort_by" to filter.sortBy,
+            "include_adult" to "false",
+            "vote_count.gte" to filter.minVoteCount.coerceAtLeast(0).toString(),
+            "first_air_date.lte" to todayIsoDate()
+        )
+
+        filter.genreId?.let { params["with_genres"] = it.toString() }
+        filter.year?.let { params["first_air_date_year"] = it.toString() }
+        filter.region?.takeIf { it.isNotBlank() }?.let {
+            params["with_origin_country"] = it
+        }
+
+        return execute(request("discover/tv", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
+    }
+
+    /* --------------------------- 电影详情接口 --------------------------- */
 
     suspend fun movieDetail(movieId: Int): TmdbMovieDetail {
         return execute(
@@ -85,7 +122,6 @@ class TmdbApi(
         )
     }
 
-    /** 演员与主创：GET movie/{movie_id}/credits。 */
     suspend fun movieCredits(movieId: Int): TmdbCreditsResponse {
         return execute(
             request("movie/$movieId/credits", emptyMap()),
@@ -93,7 +129,6 @@ class TmdbApi(
         )
     }
 
-    /** 相似电影：GET movie/{movie_id}/similar，复用现有分页模型。 */
     suspend fun similarMovies(movieId: Int, page: Int = 1): TmdbPagedResponse<TmdbMovieSummary> {
         val params = linkedMapOf(
             "page" to page.coerceAtLeast(1).toString()
@@ -109,13 +144,11 @@ class TmdbApi(
     val isConfigured: Boolean
         get() = config.tmdbApiKey.isNotBlank()
 
-    /** 海报地址，默认 w500。 */
     fun posterUrl(posterPath: String?, size: String = POSTER_SIZE): String? {
         if (posterPath.isNullOrBlank()) return null
         return buildImageUrl(size, posterPath)
     }
 
-    /** 背景图地址，默认 w780。 */
     fun backdropUrl(backdropPath: String?, size: String = BACKDROP_SIZE): String? {
         if (backdropPath.isNullOrBlank()) return null
         return buildImageUrl(size, backdropPath)
@@ -136,7 +169,6 @@ class TmdbApi(
             throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
         }
 
-        // 保持原有判断规则：v4 Token 为 JWT（两段点号或 eyJ 开头）。
         val isBearerToken = key.count { it == '.' } == 2 || key.startsWith("eyJ")
 
         val builder: HttpUrl.Builder = config.tmdbBaseUrl.toHttpUrl().newBuilder()
@@ -149,7 +181,6 @@ class TmdbApi(
             }
         }
 
-        // v3 API Key 才进入查询参数；v4 Token 绝不进入 URL。
         if (!isBearerToken) {
             builder.addQueryParameter("api_key", key)
         }
@@ -159,7 +190,6 @@ class TmdbApi(
             .header("Accept", "application/json")
             .header("User-Agent", "XiaoxiliMovies/${BuildConfig.VERSION_NAME} (Android)")
 
-        // v4 Bearer Token 只走 Authorization 头。
         if (isBearerToken) {
             requestBuilder.header("Authorization", "Bearer $key")
         }
@@ -254,7 +284,6 @@ class TmdbApi(
     }
 }
 
-/** 发现接口的筛选参数。 */
 data class TmdbFilter(
     val genreId: Int? = null,
     val year: Int? = null,
