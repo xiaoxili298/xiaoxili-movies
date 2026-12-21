@@ -181,18 +181,18 @@ class CmsApi(
             .filter { it.isNotEmpty() }
             .distinct()
 
-        val seasonKeywords = buildTvSeasonKeywords(keyword, originalTitle, seasonNumber)
-        val seasonOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
+        if (baseTitles.isEmpty()) {
+            return CmsSearchResult(emptyList(), emptyList(), false)
+        }
+
+        val failedSites = mutableListOf<String>()
+
+        // 阶段 1：先搜主剧名，不带季号。多数采集站这样最容易命中整剧或分季条目。
+        val mainOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
             domains.map { domain ->
                 async {
                     try {
-                        domain to searchTvOnSite(
-                            domain = domain,
-                            keywords = seasonKeywords,
-                            baseTitles = baseTitles,
-                            year = year,
-                            seasonNumber = seasonNumber
-                        )
+                        domain to searchOnSite(domain, keyword)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -202,64 +202,98 @@ class CmsApi(
             }.awaitAll()
         }
 
-        val seasonFailedSites = seasonOutcomes.filter { it.second == null }.map { it.first }
-        val seasonCandidates = seasonOutcomes.mapNotNull { it.second }.flatten()
-        val seasonMatches = seasonCandidates
-            .filter { it.matchesTvSeason(baseTitles, year, seasonNumber) }
-            .distinctBy {
-                it.siteHost + "|" + it.vodId + "|" +
-                    it.playSources.joinToString { s -> s.episodes.joinToString { e -> e.url } }
-            }
-            .sortedWith(
-                compareByDescending<CmsMatch> { it.isExplicitSeason(seasonNumber) }
-                    .thenByDescending { it.yearValue != null && it.yearValue == year }
-                    .thenByDescending { it.sourceCount }
-            )
+        val mainFailed = mainOutcomes.filter { it.second == null }.map { it.first }
+        failedSites += mainFailed
+        val mainCandidates = mainOutcomes.mapNotNull { it.second }.flatten()
+        val mainMatches = filterTvCandidates(mainCandidates, baseTitles, year, seasonNumber)
 
-        if (seasonMatches.isNotEmpty()) {
-            return CmsSearchResult(seasonMatches, seasonFailedSites, false)
+        if (mainMatches.isNotEmpty()) {
+            val explicit = mainMatches.filter { it.isExplicitCurrentSeason(seasonNumber) }
+            val chosen = if (explicit.isNotEmpty()) explicit else mainMatches
+            return CmsSearchResult(
+                matches = sortTvMatches(chosen, year, seasonNumber),
+                failedSites = failedSites.distinct(),
+                usedWholeSeriesFallback = explicit.isEmpty()
+            )
         }
 
-        val fallbackKeywords = listOfNotNull(
-            keyword,
-            originalTitle?.trim()?.takeIf { it.isNotBlank() && it != keyword }
-        ).distinct()
-
-        val fallbackOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
-            domains.map { domain ->
-                async {
-                    try {
-                        domain to searchTvFallbackOnSite(
-                            domain = domain,
-                            keywords = fallbackKeywords,
-                            baseTitles = baseTitles,
-                            year = year,
-                            seasonNumber = seasonNumber
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        domain to null
+        // 阶段 2：主剧名没命中，再按季关键词搜。每个站最多试少量关键词，命中即停。
+        val seasonKeywords = buildTvSeasonKeywords(title, originalTitle, seasonNumber).take(4)
+        if (seasonKeywords.isNotEmpty()) {
+            val seasonOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
+                domains.map { domain ->
+                    async {
+                        try {
+                            domain to searchTvKeywordsOnSite(
+                                domain = domain,
+                                keywords = seasonKeywords,
+                                baseTitles = baseTitles,
+                                year = year,
+                                seasonNumber = seasonNumber
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            domain to null
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+
+            val seasonFailed = seasonOutcomes.filter { it.second == null }.map { it.first }
+            failedSites += seasonFailed
+            val seasonCandidates = seasonOutcomes.mapNotNull { it.second }.flatten()
+            val seasonMatches = filterTvCandidates(seasonCandidates, baseTitles, year, seasonNumber)
+
+            if (seasonMatches.isNotEmpty()) {
+                val explicit = seasonMatches.filter { it.isExplicitCurrentSeason(seasonNumber) }
+                val chosen = if (explicit.isNotEmpty()) explicit else seasonMatches
+                return CmsSearchResult(
+                    matches = sortTvMatches(chosen, year, seasonNumber),
+                    failedSites = failedSites.distinct(),
+                    usedWholeSeriesFallback = explicit.isEmpty()
+                )
+            }
         }
 
-        val fallbackFailedSites = fallbackOutcomes.filter { it.second == null }.map { it.first }
-        val fallbackCandidates = fallbackOutcomes.mapNotNull { it.second }.flatten()
-        val fallbackMatches = fallbackCandidates
-            .filter { it.matchesTvFallback(baseTitles, year, seasonNumber) }
-            .distinctBy {
-                it.siteHost + "|" + it.vodId + "|" +
-                    it.playSources.joinToString { s -> s.episodes.joinToString { e -> e.url } }
+        // 阶段 3：再用英文原名/副标题名搜一次主名。
+        val altTitle = originalTitle?.trim()
+        if (!altTitle.isNullOrBlank() && altTitle != keyword) {
+            val altOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
+                domains.map { domain ->
+                    async {
+                        try {
+                            domain to searchOnSite(domain, altTitle)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            domain to null
+                        }
+                    }
+                }.awaitAll()
             }
-            .sortedWith(
-                compareByDescending<CmsMatch> { it.isWholeSeriesEntry() }
-                    .thenByDescending { it.yearValue != null && it.yearValue == year }
-                    .thenByDescending { it.sourceCount }
-            )
 
-        return CmsSearchResult(fallbackMatches, fallbackFailedSites, true)
+            val altFailed = altOutcomes.filter { it.second == null }.map { it.first }
+            failedSites += altFailed
+            val altCandidates = altOutcomes.mapNotNull { it.second }.flatten()
+            val altMatches = filterTvCandidates(altCandidates, baseTitles, year, seasonNumber)
+
+            if (altMatches.isNotEmpty()) {
+                val explicit = altMatches.filter { it.isExplicitCurrentSeason(seasonNumber) }
+                val chosen = if (explicit.isNotEmpty()) explicit else altMatches
+                return CmsSearchResult(
+                    matches = sortTvMatches(chosen, year, seasonNumber),
+                    failedSites = failedSites.distinct(),
+                    usedWholeSeriesFallback = explicit.isEmpty()
+                )
+            }
+        }
+
+        return CmsSearchResult(
+            matches = emptyList(),
+            failedSites = failedSites.distinct(),
+            usedWholeSeriesFallback = false
+        )
     }
 
     /* --------------------------- 站内详情 --------------------------- */
@@ -284,52 +318,41 @@ class CmsApi(
 
     /* --------------------------- 内部实现 --------------------------- */
 
-    private suspend fun searchTvOnSite(
+    private suspend fun searchTvKeywordsOnSite(
         domain: String,
         keywords: List<String>,
         baseTitles: List<String>,
         year: Int?,
         seasonNumber: Int
-    ): List<CmsMatch> {
+    ): List<CmsMatch>? {
+        var anySuccess = false
         val result = mutableListOf<CmsMatch>()
-        for (keyword in keywords) {
-            val list = try {
-                searchOnSite(domain, keyword)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-            result += list
-            if (list.any { it.matchesTvSeason(baseTitles, year, seasonNumber) }) {
-                break
-            }
-        }
-        return result.distinctBy { it.siteHost + "|" + it.vodId }
-    }
 
-    private suspend fun searchTvFallbackOnSite(
-        domain: String,
-        keywords: List<String>,
-        baseTitles: List<String>,
-        year: Int?,
-        seasonNumber: Int
-    ): List<CmsMatch> {
-        val result = mutableListOf<CmsMatch>()
         for (keyword in keywords) {
             val list = try {
+                anySuccess = true
                 searchOnSite(domain, keyword)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                emptyList()
+                continue
             }
+
             result += list
-            if (list.any { it.matchesTvFallback(baseTitles, year, seasonNumber) }) {
+            if (list.any {
+                    it.tvMainTitleMatches(baseTitles, year) &&
+                        it.isCurrentSeasonOrWhole(seasonNumber)
+                }
+            ) {
                 break
             }
         }
-        return result.distinctBy { it.siteHost + "|" + it.vodId }
+
+        return if (anySuccess) {
+            result.distinctBy { it.siteHost + "|" + it.vodId }
+        } else {
+            null
+        }
     }
 
     private suspend fun searchOnSite(site: String, keyword: String): List<CmsMatch> {
@@ -465,21 +488,85 @@ class CmsApi(
         return isSafeTitleVariant(normalizedName, normalizedKeyword, year)
     }
 
-    private fun CmsMatch.matchesTvSeason(
+    private fun filterTvCandidates(
+        candidates: List<CmsMatch>,
         baseTitles: List<String>,
         year: Int?,
         seasonNumber: Int
+    ): List<CmsMatch> {
+        return candidates
+            .filter {
+                it.tvMainTitleMatches(baseTitles, year) &&
+                    it.isCurrentSeasonOrWhole(seasonNumber)
+            }
+            .distinctBy {
+                it.siteHost + "|" + it.vodId + "|" +
+                    it.playSources.joinToString { s -> s.episodes.joinToString { e -> e.url } }
+            }
+    }
+
+    private fun sortTvMatches(
+        matches: List<CmsMatch>,
+        year: Int?,
+        seasonNumber: Int
+    ): List<CmsMatch> {
+        return matches.sortedWith(
+            compareByDescending<CmsMatch> { it.isExplicitCurrentSeason(seasonNumber) }
+                .thenByDescending { it.yearValue != null && it.yearValue == year }
+                .thenByDescending { it.sourceCount }
+        )
+    }
+
+    private fun CmsMatch.tvMainTitleMatches(
+        baseTitles: List<String>,
+        year: Int?
     ): Boolean {
         if (baseTitles.isEmpty()) return false
-
-        val mainTitle = normalizeForMatch(removeSeasonMarkers("$vodName $vodSub"))
-        if (mainTitle !in baseTitles) return false
 
         val itemYear = yearValue
         if (year != null && itemYear != null && itemYear != year) return false
 
-        if (isNonMainForTv(baseTitles.first())) return false
+        if (baseTitles.any { isNonMainForTv(it) }) return false
 
+        val nameWithoutSeason = normalizeForMatch(removeSeasonMarkers(vodName))
+        if (nameWithoutSeason.isEmpty()) return false
+
+        return baseTitles.any { base ->
+            if (base.isEmpty()) return@any false
+
+            if (nameWithoutSeason == base) return@any true
+
+            val yearText = itemYear?.toString()
+            if (yearText != null && nameWithoutSeason == base + yearText) return@any true
+
+            if (nameWithoutSeason.startsWith(base)) {
+                var extra = nameWithoutSeason.removePrefix(base)
+                if (yearText != null) extra = extra.replaceFirst(yearText, "")
+                if (extra.length >= 4 && extra.takeLast(4).all { it.isDigit() }) {
+                    extra = extra.dropLast(4)
+                }
+                extra = extra.withoutSafeTitleTags()
+                if (extra.isEmpty()) return@any true
+                // 允许纯英文副标题，不允许“剧名2”这种数字续集误匹配
+                if (extra.all { it in 'a'..'z' }) return@any true
+            }
+
+            if (nameWithoutSeason.endsWith(base)) {
+                var extra = nameWithoutSeason.removeSuffix(base)
+                if (yearText != null) extra = extra.replaceFirst(yearText, "")
+                if (extra.length >= 4 && extra.takeLast(4).all { it.isDigit() }) {
+                    extra = extra.dropLast(4)
+                }
+                extra = extra.withoutSafeTitleTags()
+                if (extra.isEmpty()) return@any true
+                if (extra.all { it in 'a'..'z' }) return@any true
+            }
+
+            false
+        }
+    }
+
+    private fun CmsMatch.isCurrentSeasonOrWhole(seasonNumber: Int): Boolean {
         val info = parseSeasonInfo("$vodName $vodSub $vodRemarks")
         return when {
             info.isRange -> {
@@ -487,64 +574,51 @@ class CmsApi(
                 val end = info.rangeEnd ?: Int.MAX_VALUE
                 seasonNumber in start..end
             }
+
             info.isSpecial -> seasonNumber == 0
-            info.seasonNumber != null && info.seasonNumber > 0 -> info.seasonNumber == seasonNumber
-            else -> true
-        }
-    }
 
-    private fun CmsMatch.matchesTvFallback(
-        baseTitles: List<String>,
-        year: Int?,
-        seasonNumber: Int
-    ): Boolean {
-        if (baseTitles.isEmpty()) return false
-
-        val mainTitle = normalizeForMatch(removeSeasonMarkers("$vodName $vodSub"))
-        if (mainTitle !in baseTitles) return false
-
-        val itemYear = yearValue
-        if (year != null && itemYear != null && itemYear != year) return false
-
-        if (isNonMainForTv(baseTitles.first())) return false
-
-        val info = parseSeasonInfo("$vodName $vodSub $vodRemarks")
-        return when {
-            info.isRange -> {
-                val start = info.rangeStart ?: 1
-                val end = info.rangeEnd ?: Int.MAX_VALUE
-                seasonNumber in start..end
+            info.seasonNumber != null && info.seasonNumber > 0 -> {
+                info.seasonNumber == seasonNumber
             }
-            info.isSpecial -> seasonNumber == 0
-            info.seasonNumber != null && info.seasonNumber > 0 -> false
+
             else -> true
         }
     }
 
-    private fun CmsMatch.isExplicitSeason(seasonNumber: Int): Boolean {
+    private fun CmsMatch.isExplicitCurrentSeason(seasonNumber: Int): Boolean {
         val info = parseSeasonInfo("$vodName $vodSub $vodRemarks")
         return !info.isRange && (
             (seasonNumber == 0 && info.isSpecial) ||
-                info.seasonNumber == seasonNumber
+                (
+                    info.seasonNumber != null &&
+                        info.seasonNumber > 0 &&
+                        info.seasonNumber == seasonNumber
+                    )
             )
-    }
-
-    private fun CmsMatch.isWholeSeriesEntry(): Boolean {
-        val info = parseSeasonInfo("$vodName $vodSub $vodRemarks")
-        return info.isRange || (info.seasonNumber == null && !info.isSpecial)
     }
 
     private fun CmsMatch.isNonMainForTv(baseNormalized: String): Boolean {
         if (containsNonMainMarker(typeName, NON_MAIN_MARKERS)) return true
         if (containsNonMainMarkerIgnoringSafeTags(vodRemarks, NON_MAIN_MARKERS)) return true
 
-        val nameWithoutSeason = normalizeForMatch(removeSeasonMarkers("$vodName $vodSub"))
-        val extra = if (baseNormalized.isNotEmpty() && nameWithoutSeason.contains(baseNormalized)) {
-            nameWithoutSeason.replaceFirst(baseNormalized, "")
-        } else {
-            nameWithoutSeason
+        // 主标题只从 vodName 判断，不能把 vodSub 拼进来，否则副标题/英文名会导致整条被过滤。
+        val nameWithoutSeason = normalizeForMatch(removeSeasonMarkers(vodName))
+        val extra = when {
+            baseNormalized.isEmpty() -> nameWithoutSeason
+            nameWithoutSeason.startsWith(baseNormalized) -> {
+                nameWithoutSeason.removePrefix(baseNormalized)
+            }
+
+            nameWithoutSeason.contains(baseNormalized) -> {
+                nameWithoutSeason.replaceFirst(baseNormalized, "")
+            }
+
+            else -> nameWithoutSeason
         }
-        if (extra.isNotEmpty() && containsNonMainMarkerIgnoringSafeTags(extra, NON_MAIN_MARKERS)) {
+
+        if (extra.isNotEmpty() &&
+            containsNonMainMarkerIgnoringSafeTags(extra, NON_MAIN_MARKERS)
+        ) {
             return true
         }
 
@@ -575,9 +649,9 @@ class CmsApi(
         seasonNumber: Int
     ): List<String> {
         val list = linkedSetOf<String>()
+
         if (seasonNumber == 0) {
             list += "$title 特别篇"
-            list += "$title SP"
             val original = originalTitle?.trim()
             if (!original.isNullOrBlank() && original != title) {
                 list += "$original Special"
@@ -588,10 +662,12 @@ class CmsApi(
 
         val cn = seasonNumberToChinese(seasonNumber)
         val padded = seasonNumber.toString().padStart(2, '0')
+
         list += "$title 第${seasonNumber}季"
-        if (cn.isNotBlank()) list += "$title 第${cn}季"
+        if (cn.isNotBlank() && cn != seasonNumber.toString()) {
+            list += "$title 第${cn}季"
+        }
         list += "$title S$padded"
-        list += "$title Season $seasonNumber"
 
         val original = originalTitle?.trim()
         if (!original.isNullOrBlank() && original != title) {
