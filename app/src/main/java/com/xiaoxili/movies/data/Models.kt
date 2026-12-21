@@ -74,6 +74,38 @@ data class TmdbTvSummary(
 }
 
 @Serializable
+data class TmdbSeasonSummary(
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("episode_count") val episodeCount: Int = 0,
+    @SerialName("air_date") val airDate: String = "",
+    @SerialName("poster_path") val posterPath: String? = null
+) {
+    val isSpecial: Boolean
+        get() = seasonNumber == 0
+}
+
+@Serializable
+data class TmdbSeasonDetail(
+    @SerialName("id") val id: Int = 0,
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("episodes") val episodes: List<TmdbEpisode> = emptyList()
+)
+
+@Serializable
+data class TmdbEpisode(
+    @SerialName("id") val id: Int = 0,
+    @SerialName("episode_number") val episodeNumber: Int = 0,
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("overview") val overview: String = "",
+    @SerialName("air_date") val airDate: String = "",
+    @SerialName("still_path") val stillPath: String? = null,
+    @SerialName("runtime") val runtime: Int? = null
+)
+
+@Serializable
 data class TmdbTvDetail(
     @SerialName("id") val id: Int = 0,
     @SerialName("name") val name: String = "",
@@ -90,7 +122,8 @@ data class TmdbTvDetail(
     @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
     @SerialName("created_by") val createdBy: List<TmdbCrewMember> = emptyList(),
     @SerialName("credits") val credits: TmdbCreditsResponse? = null,
-    @SerialName("recommendations") val recommendations: TmdbPagedResponse<TmdbTvSummary>? = null
+    @SerialName("recommendations") val recommendations: TmdbPagedResponse<TmdbTvSummary>? = null,
+    @SerialName("seasons") val seasons: List<TmdbSeasonSummary> = emptyList()
 ) {
     val releaseYear: Int?
         get() = firstAirDate.take(4).toIntOrNull()
