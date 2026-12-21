@@ -68,6 +68,15 @@ class TmdbApi(
         return execute(request("discover/movie", params), TmdbPagedResponse.serializer(TmdbMovieSummary.serializer()))
     }
 
+    suspend fun searchMovies(query: String, page: Int = 1): TmdbPagedResponse<TmdbMovieSummary> {
+        val params = linkedMapOf(
+            "query" to query.trim(),
+            "page" to page.coerceAtLeast(1).toString(),
+            "include_adult" to "false"
+        )
+        return execute(request("search/movie", params), TmdbPagedResponse.serializer(TmdbMovieSummary.serializer()))
+    }
+
     /* --------------------------- 电视剧列表接口 --------------------------- */
 
     suspend fun popularTv(page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
@@ -101,6 +110,15 @@ class TmdbApi(
         }
 
         return execute(request("discover/tv", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
+    }
+
+    suspend fun searchTv(query: String, page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
+        val params = linkedMapOf(
+            "query" to query.trim(),
+            "page" to page.coerceAtLeast(1).toString(),
+            "include_adult" to "false"
+        )
+        return execute(request("search/tv", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
     }
 
     /* --------------------------- 电影详情接口 --------------------------- */
