@@ -1,6 +1,5 @@
 package com.xiaoxili.movies.ui
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -81,6 +80,7 @@ import com.xiaoxili.movies.MovieFilter
 import com.xiaoxili.movies.data.FavoriteItem
 import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbMovieSummary
+import com.xiaoxili.movies.data.TmdbTvSummary
 import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.text.SimpleDateFormat
@@ -103,6 +103,7 @@ private data class PosterCardData(
 fun HomeScreen(
     viewModel: MainViewModel,
     onMovieClick: (TmdbMovieSummary) -> Unit,
+    onTvClick: (TmdbTvSummary) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val homeState by viewModel.homeState.collectAsState()
@@ -110,7 +111,6 @@ fun HomeScreen(
     val section by viewModel.homeSection.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.history.collectAsState()
-    val context = LocalContext.current
 
     var query by rememberSaveable { mutableStateOf("") }
     var filterExpanded by rememberSaveable { mutableStateOf(false) }
@@ -268,6 +268,7 @@ fun HomeScreen(
                     MediaGridSection(
                         gridState = movieGridState,
                         tab = homeState.tab,
+                        isTv = false,
                         onTabSelect = viewModel::selectTab,
                         filter = homeState.filter,
                         genreOptions = viewModel.genreOptions.map { it.label to it.id },
@@ -304,13 +305,7 @@ fun HomeScreen(
                             posterPath = show.posterPath,
                             yearText = show.releaseYear?.toString() ?: "未知",
                             rating = show.voteAverage,
-                            onClick = {
-                                Toast.makeText(
-                                    context,
-                                    "电视剧详情暂未开放",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            onClick = { onTvClick(show) }
                         )
                     }
                     val filterCount = listOfNotNull(
@@ -322,6 +317,7 @@ fun HomeScreen(
                     MediaGridSection(
                         gridState = tvGridState,
                         tab = tvState.tab,
+                        isTv = true,
                         onTabSelect = viewModel::selectTvTab,
                         filter = tvState.filter,
                         genreOptions = viewModel.tvGenreOptions.map { it.label to it.id },
@@ -356,11 +352,7 @@ fun HomeScreen(
                             if (fav.mediaType == MediaType.MOVIE) {
                                 onMovieClick(fav.toMovieSummary())
                             } else {
-                                Toast.makeText(
-                                    context,
-                                    "电视剧详情暂未开放",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                onTvClick(fav.toTvSummary())
                             }
                         },
                         onRemoveFavorite = viewModel::removeFavorite,
@@ -379,11 +371,7 @@ fun HomeScreen(
                             if (item.mediaType == MediaType.MOVIE) {
                                 onMovieClick(item.toMovieSummary())
                             } else {
-                                Toast.makeText(
-                                    context,
-                                    "电视剧详情暂未开放",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                onTvClick(item.toTvSummary())
                             }
                         },
                         onRemoveHistory = viewModel::removeHistory,
@@ -555,6 +543,7 @@ private fun PrimaryNav(
 private fun MediaGridSection(
     gridState: LazyGridState,
     tab: HomeTab,
+    isTv: Boolean,
     onTabSelect: (HomeTab) -> Unit,
     filter: MovieFilter,
     genreOptions: List<Pair<String, Int?>>,
@@ -591,6 +580,7 @@ private fun MediaGridSection(
             Column(modifier = Modifier.fillMaxWidth()) {
                 SecondaryTabs(
                     tab = tab,
+                    isTv = isTv,
                     onTabSelect = onTabSelect
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -673,11 +663,13 @@ private fun MediaGridSection(
 @Composable
 private fun SecondaryTabs(
     tab: HomeTab,
+    isTv: Boolean,
     onTabSelect: (HomeTab) -> Unit
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HomeTab.entries.forEach { item ->
             val selected = tab == item
+            val label = if (isTv && item == HomeTab.NOW_PLAYING) "热播" else item.label
             Surface(
                 onClick = { onTabSelect(item) },
                 shape = RoundedCornerShape(18.dp),
@@ -707,7 +699,7 @@ private fun SecondaryTabs(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = item.label,
+                        text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1
@@ -1289,7 +1281,7 @@ private fun FavoritesEmpty(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "在电影详情页点击右上角星标即可收藏",
+                    text = "在详情页点击右上角星标即可收藏",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1487,11 +1479,29 @@ private fun FavoriteItem.toMovieSummary(): TmdbMovieSummary = TmdbMovieSummary(
     voteCount = 1
 )
 
+private fun FavoriteItem.toTvSummary(): TmdbTvSummary = TmdbTvSummary(
+    id = id,
+    name = title,
+    posterPath = posterPath,
+    firstAirDate = year?.let { "$it-01-01" } ?: "",
+    voteAverage = voteAverage,
+    voteCount = 1
+)
+
 private fun WatchHistoryItem.toMovieSummary(): TmdbMovieSummary = TmdbMovieSummary(
     id = movieId,
     title = title,
     posterPath = posterPath,
     releaseDate = year?.let { "$it-01-01" } ?: "",
+    voteAverage = voteAverage,
+    voteCount = 1
+)
+
+private fun WatchHistoryItem.toTvSummary(): TmdbTvSummary = TmdbTvSummary(
+    id = movieId,
+    name = title,
+    posterPath = posterPath,
+    firstAirDate = year?.let { "$it-01-01" } ?: "",
     voteAverage = voteAverage,
     voteCount = 1
 )
