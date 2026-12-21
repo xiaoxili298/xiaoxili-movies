@@ -1745,14 +1745,16 @@ private fun EpisodeSelector(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            resolution.message?.takeIf { it.isNotBlank() }?.let { message ->
+            resolution.message?.takeIf {
+                it.isNotBlank() && (state.hasMultipleTvSeasons || !resolution.isReliable)
+            }?.let { message ->
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (state.cmsUsedWholeSeriesFallback) {
+            if (state.hasMultipleTvSeasons && state.cmsUsedWholeSeriesFallback) {
                 Text(
                     text = "按季未命中，已回退搜索整剧源",
                     style = MaterialTheme.typography.bodySmall,
