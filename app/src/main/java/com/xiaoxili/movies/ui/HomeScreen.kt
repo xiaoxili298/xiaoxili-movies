@@ -112,8 +112,27 @@ fun HomeScreen(
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.history.collectAsState()
 
-    var query by rememberSaveable { mutableStateOf("") }
+    var localQuery by rememberSaveable { mutableStateOf("") }
     var filterExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val movieSearchMode = homeState.isSearchMode
+    val tvSearchMode = tvState.isSearchMode
+
+    val activeQuery = when (section) {
+        HomeSection.MOVIE -> homeState.searchQuery
+        HomeSection.TV -> tvState.searchQuery
+        HomeSection.FAVORITES,
+        HomeSection.HISTORY -> localQuery
+    }
+
+    val onQueryChange: (String) -> Unit = { newQuery ->
+        when (section) {
+            HomeSection.MOVIE -> viewModel.updateMovieSearchQuery(newQuery)
+            HomeSection.TV -> viewModel.updateTvSearchQuery(newQuery)
+            HomeSection.FAVORITES,
+            HomeSection.HISTORY -> localQuery = newQuery
+        }
+    }
 
     val movieGridState = key(
         homeState.homeScrollResetVersion,
@@ -150,13 +169,19 @@ fun HomeScreen(
         rememberLazyGridState()
     }
 
-    val activeGridState: LazyGridState = if (section == HomeSection.MOVIE) {
-        movieGridState
-    } else {
-        tvGridState
+    val movieSearchGridState = key(homeState.searchQuery) { rememberLazyGridState() }
+    val tvSearchGridState = key(tvState.searchQuery) { rememberLazyGridState() }
+
+    val movieActiveGridState = if (movieSearchMode) movieSearchGridState else movieGridState
+    val tvActiveGridState = if (tvSearchMode) tvSearchGridState else tvGridState
+
+    val activeGridState: LazyGridState = when (section) {
+        HomeSection.MOVIE -> movieActiveGridState
+        HomeSection.TV -> tvActiveGridState
+        else -> movieGridState
     }
 
-    LaunchedEffect(section, activeGridState) {
+    LaunchedEffect(section, activeGridState, movieSearchMode, tvSearchMode) {
         if (section != HomeSection.MOVIE && section != HomeSection.TV) return@LaunchedEffect
         snapshotFlow {
             val layout = activeGridState.layoutInfo
@@ -166,41 +191,31 @@ fun HomeScreen(
             .distinctUntilChanged()
             .collect { (lastVisible, total) ->
                 if (total > 0 && lastVisible >= total - 4) {
-                    if (section == HomeSection.MOVIE) {
-                        viewModel.loadMore()
-                    } else {
-                        viewModel.loadMoreTv()
+                    when (section) {
+                        HomeSection.MOVIE -> {
+                            if (movieSearchMode) {
+                                viewModel.loadMoreMovieSearch()
+                            } else {
+                                viewModel.loadMore()
+                            }
+                        }
+
+                        HomeSection.TV -> {
+                            if (tvSearchMode) {
+                                viewModel.loadMoreTvSearch()
+                            } else {
+                                viewModel.loadMoreTv()
+                            }
+                        }
+
+                        else -> Unit
                     }
                 }
             }
     }
 
-    val filteredMovies = remember(homeState.movies, query) {
-        val keyword = query.trim()
-        if (keyword.isEmpty()) {
-            homeState.movies
-        } else {
-            homeState.movies.filter { movie ->
-                movie.title.contains(keyword, ignoreCase = true) ||
-                    movie.originalTitle.contains(keyword, ignoreCase = true)
-            }
-        }
-    }
-
-    val filteredShows = remember(tvState.shows, query) {
-        val keyword = query.trim()
-        if (keyword.isEmpty()) {
-            tvState.shows
-        } else {
-            tvState.shows.filter { show ->
-                show.name.contains(keyword, ignoreCase = true) ||
-                    show.originalName.contains(keyword, ignoreCase = true)
-            }
-        }
-    }
-
-    val filteredFavorites = remember(favorites, query) {
-        val keyword = query.trim()
+    val filteredFavorites = remember(favorites, localQuery) {
+        val keyword = localQuery.trim()
         if (keyword.isEmpty()) {
             favorites
         } else {
@@ -210,8 +225,8 @@ fun HomeScreen(
         }
     }
 
-    val filteredHistory = remember(history, query) {
-        val keyword = query.trim()
+    val filteredHistory = remember(history, localQuery) {
+        val keyword = localQuery.trim()
         if (keyword.isEmpty()) {
             history
         } else {
@@ -233,8 +248,8 @@ fun HomeScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp)
             ) {
                 TopSearchRow(
-                    query = query,
-                    onQueryChange = { query = it },
+                    query = activeQuery,
+                    onQueryChange = onQueryChange,
                     onOpenSettings = onOpenSettings
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -247,7 +262,8 @@ fun HomeScreen(
 
             when (section) {
                 HomeSection.MOVIE -> {
-                    val cards = filteredMovies.map { movie ->
+                    val movieSource = if (movieSearchMode) homeState.searchMovies else homeState.movies
+                    val cards = movieSource.map { movie ->
                         PosterCardData(
                             key = "movie-${movie.id}",
                             title = movie.title
@@ -266,9 +282,10 @@ fun HomeScreen(
                     ).size
 
                     MediaGridSection(
-                        gridState = movieGridState,
+                        gridState = movieActiveGridState,
                         tab = homeState.tab,
                         isTv = false,
+                        isSearchMode = movieSearchMode,
                         onTabSelect = viewModel::selectTab,
                         filter = homeState.filter,
                         genreOptions = viewModel.genreOptions.map { it.label to it.id },
@@ -282,13 +299,26 @@ fun HomeScreen(
                         onRegionSelect = viewModel::setRegion,
                         onResetFilter = viewModel::resetFilter,
                         cards = cards,
-                        isLoading = homeState.isLoading,
-                        isLoadingMore = homeState.isLoadingMore,
-                        endReached = homeState.endReached,
-                        error = homeState.error,
-                        onRetry = viewModel::refreshHome,
-                        query = query,
-                        emptyLabel = "暂无内容，换个榜单或筛选条件试试",
+                        isLoading = if (movieSearchMode) homeState.isSearching else homeState.isLoading,
+                        isLoadingMore = if (movieSearchMode) {
+                            homeState.isLoadingMoreSearch
+                        } else {
+                            homeState.isLoadingMore
+                        },
+                        endReached = if (movieSearchMode) {
+                            homeState.searchEndReached
+                        } else {
+                            homeState.endReached
+                        },
+                        error = if (movieSearchMode) homeState.searchError else homeState.error,
+                        onRetry = {
+                            if (movieSearchMode) viewModel.retryMovieSearch() else viewModel.refreshHome()
+                        },
+                        emptyLabel = if (movieSearchMode) {
+                            "没有找到「${homeState.searchQuery.trim()}」相关影片"
+                        } else {
+                            "暂无内容，换个榜单或筛选条件试试"
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -296,7 +326,8 @@ fun HomeScreen(
                 }
 
                 HomeSection.TV -> {
-                    val cards = filteredShows.map { show ->
+                    val tvSource = if (tvSearchMode) tvState.searchShows else tvState.shows
+                    val cards = tvSource.map { show ->
                         PosterCardData(
                             key = "tv-${show.id}",
                             title = show.name
@@ -315,9 +346,10 @@ fun HomeScreen(
                     ).size
 
                     MediaGridSection(
-                        gridState = tvGridState,
+                        gridState = tvActiveGridState,
                         tab = tvState.tab,
                         isTv = true,
+                        isSearchMode = tvSearchMode,
                         onTabSelect = viewModel::selectTvTab,
                         filter = tvState.filter,
                         genreOptions = viewModel.tvGenreOptions.map { it.label to it.id },
@@ -331,13 +363,26 @@ fun HomeScreen(
                         onRegionSelect = viewModel::setTvRegion,
                         onResetFilter = viewModel::resetTvFilter,
                         cards = cards,
-                        isLoading = tvState.isLoading,
-                        isLoadingMore = tvState.isLoadingMore,
-                        endReached = tvState.endReached,
-                        error = tvState.error,
-                        onRetry = viewModel::refreshTv,
-                        query = query,
-                        emptyLabel = "暂无剧集，换个榜单或筛选条件试试",
+                        isLoading = if (tvSearchMode) tvState.isSearching else tvState.isLoading,
+                        isLoadingMore = if (tvSearchMode) {
+                            tvState.isLoadingMoreSearch
+                        } else {
+                            tvState.isLoadingMore
+                        },
+                        endReached = if (tvSearchMode) {
+                            tvState.searchEndReached
+                        } else {
+                            tvState.endReached
+                        },
+                        error = if (tvSearchMode) tvState.searchError else tvState.error,
+                        onRetry = {
+                            if (tvSearchMode) viewModel.retryTvSearch() else viewModel.refreshTv()
+                        },
+                        emptyLabel = if (tvSearchMode) {
+                            "没有找到「${tvState.searchQuery.trim()}」相关剧集"
+                        } else {
+                            "暂无剧集，换个榜单或筛选条件试试"
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -347,7 +392,7 @@ fun HomeScreen(
                 HomeSection.FAVORITES -> {
                     FavoritesContent(
                         favorites = filteredFavorites,
-                        query = query,
+                        query = localQuery,
                         onFavoriteClick = { fav ->
                             if (fav.mediaType == MediaType.MOVIE) {
                                 onMovieClick(fav.toMovieSummary())
@@ -366,7 +411,7 @@ fun HomeScreen(
                 HomeSection.HISTORY -> {
                     HistoryContent(
                         history = filteredHistory,
-                        query = query,
+                        query = localQuery,
                         onHistoryClick = { item ->
                             if (item.mediaType == MediaType.MOVIE) {
                                 onMovieClick(item.toMovieSummary())
@@ -544,6 +589,7 @@ private fun MediaGridSection(
     gridState: LazyGridState,
     tab: HomeTab,
     isTv: Boolean,
+    isSearchMode: Boolean,
     onTabSelect: (HomeTab) -> Unit,
     filter: MovieFilter,
     genreOptions: List<Pair<String, Int?>>,
@@ -562,7 +608,6 @@ private fun MediaGridSection(
     endReached: Boolean,
     error: String?,
     onRetry: () -> Unit,
-    query: String,
     emptyLabel: String,
     modifier: Modifier = Modifier
 ) {
@@ -578,29 +623,31 @@ private fun MediaGridSection(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SecondaryTabs(
-                    tab = tab,
-                    isTv = isTv,
-                    onTabSelect = onTabSelect
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FilterRow(
-                    activeFilterCount = activeFilterCount,
-                    filterExpanded = filterExpanded,
-                    onToggleFilter = onToggleFilter,
-                    summary = summary,
-                    onResetFilter = onResetFilter
-                )
-                AnimatedVisibility(visible = filterExpanded) {
-                    FilterPanel(
-                        filter = filter,
-                        genreOptions = genreOptions,
-                        yearOptions = yearOptions,
-                        regionOptions = regionOptions,
-                        onGenreSelect = onGenreSelect,
-                        onYearSelect = onYearSelect,
-                        onRegionSelect = onRegionSelect
+                if (!isSearchMode) {
+                    SecondaryTabs(
+                        tab = tab,
+                        isTv = isTv,
+                        onTabSelect = onTabSelect
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FilterRow(
+                        activeFilterCount = activeFilterCount,
+                        filterExpanded = filterExpanded,
+                        onToggleFilter = onToggleFilter,
+                        summary = summary,
+                        onResetFilter = onResetFilter
+                    )
+                    AnimatedVisibility(visible = filterExpanded) {
+                        FilterPanel(
+                            filter = filter,
+                            genreOptions = genreOptions,
+                            yearOptions = yearOptions,
+                            regionOptions = regionOptions,
+                            onGenreSelect = onGenreSelect,
+                            onYearSelect = onYearSelect,
+                            onRegionSelect = onRegionSelect
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -634,13 +681,7 @@ private fun MediaGridSection(
 
             cards.isEmpty() -> {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyBlock(
-                        if (query.isBlank()) {
-                            emptyLabel
-                        } else {
-                            "没有找到「$query」相关影片"
-                        }
-                    )
+                    EmptyBlock(emptyLabel)
                 }
             }
 
