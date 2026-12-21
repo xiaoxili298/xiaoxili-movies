@@ -159,6 +159,14 @@ class TmdbApi(
         )
     }
 
+    /** 单季剧集信息 */
+    suspend fun tvSeasonDetail(tvId: Int, seasonNumber: Int): TmdbSeasonDetail {
+        return execute(
+            request("tv/$tvId/season/$seasonNumber", emptyMap()),
+            TmdbSeasonDetail.serializer()
+        )
+    }
+
     /* --------------------------- 工具方法 --------------------------- */
 
     val isConfigured: Boolean
