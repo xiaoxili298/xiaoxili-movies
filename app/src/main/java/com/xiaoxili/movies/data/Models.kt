@@ -75,7 +75,25 @@ data class TmdbTvSummary(
 }
 
 @Serializable
+enum class MediaType {
+    MOVIE,
+    TV
+}
+
+@Serializable
+data class FavoriteItem(
+    val mediaType: MediaType = MediaType.MOVIE,
+    val id: Int = 0,
+    val title: String = "",
+    val posterPath: String? = null,
+    val year: Int? = null,
+    val voteAverage: Double = 0.0,
+    val favoritedAt: Long = 0L
+)
+
+@Serializable
 data class WatchHistoryItem(
+    val mediaType: MediaType = MediaType.MOVIE,
     val movieId: Int = 0,
     val title: String = "",
     val posterPath: String? = null,
