@@ -1,5 +1,6 @@
 package com.xiaoxili.movies.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.xiaoxili.movies.DetailUiState
+import com.xiaoxili.movies.EpisodeDisplayMode
 import com.xiaoxili.movies.MainViewModel
+import com.xiaoxili.movies.SeasonEpisodeUi
 import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCrewMember
@@ -83,6 +88,7 @@ fun DetailScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onPlay: () -> Unit,
+    onPlayEpisode: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.detailState.collectAsState()
@@ -182,6 +188,20 @@ fun DetailScreen(
             }
         }
 
+        if (detailReady && state.mediaType == MediaType.TV) {
+            item(key = "tv-episodes") {
+                PaddedSection {
+                    TvEpisodeSection(
+                        state = state,
+                        onSeasonSelect = viewModel::selectSeason,
+                        onDisplayModeChange = viewModel::setEpisodeDisplayMode,
+                        onEpisodeClick = onPlayEpisode,
+                        onRetrySearch = viewModel::retryCmsSearch
+                    )
+                }
+            }
+        }
+
         if (detailReady) {
             item(key = "cast") {
                 PaddedSection {
@@ -200,6 +220,289 @@ fun DetailScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+/* ------------------------------ 电视剧选集区 ------------------------------ */
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvEpisodeSection(
+    state: DetailUiState,
+    onSeasonSelect: (Int) -> Unit,
+    onDisplayModeChange: (EpisodeDisplayMode) -> Unit,
+    onEpisodeClick: (Int, Int) -> Unit,
+    onRetrySearch: () -> Unit
+) {
+    val seasons = state.seasons
+    if (seasons.isEmpty()) return
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("选集")
+            Spacer(modifier = Modifier.weight(1f))
+            if (state.isSearchingSources) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else if (state.cmsError != null) {
+                TextButton(onClick = onRetrySearch) {
+                    Text("重试搜索", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        if (state.showSeasonCapsules) {
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                seasons.forEach { season ->
+                    SeasonCapsule(
+                        label = if (season.seasonNumber == 0) "特别篇" else "第${season.seasonNumber}季",
+                        isSelected = state.selectedSeasonNumber == season.seasonNumber,
+                        onClick = { onSeasonSelect(season.seasonNumber) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "显示方式",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            DisplayModeChip(
+                label = "按季",
+                isSelected = state.episodeDisplayMode == EpisodeDisplayMode.BY_SEASON,
+                onClick = { onDisplayModeChange(EpisodeDisplayMode.BY_SEASON) }
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            DisplayModeChip(
+                label = "全部",
+                isSelected = state.episodeDisplayMode == EpisodeDisplayMode.ALL,
+                onClick = { onDisplayModeChange(EpisodeDisplayMode.ALL) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when {
+            state.isSearchingSources -> {
+                SectionLoading("正在搜索片源…")
+            }
+
+            state.cmsError != null -> {
+                SectionError(
+                    message = "片源搜索失败：${state.cmsError}",
+                    onRetry = onRetrySearch
+                )
+            }
+
+            state.matches.isEmpty() -> {
+                Text(
+                    text = "未找到可用片源，可点右上角重试搜索",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            state.seasonEpisodes.isEmpty() -> {
+                Text(
+                    text = if (state.episodeDisplayMode == EpisodeDisplayMode.BY_SEASON) {
+                        "当前季无法按集对齐，请切换到「全部」查看原始剧集"
+                    } else {
+                        "暂无剧集"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                EpisodeGrid(
+                    episodes = state.seasonEpisodes,
+                    selectedSourceIndex = state.selectedSourceIndex,
+                    selectedEpisodeIndex = state.selectedEpisodeIndex,
+                    onEpisodeClick = onEpisodeClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeGrid(
+    episodes: List<SeasonEpisodeUi>,
+    selectedSourceIndex: Int,
+    selectedEpisodeIndex: Int,
+    onEpisodeClick: (Int, Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        episodes.chunked(4).forEach { rowEpisodes ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowEpisodes.forEach { ep ->
+                    val isSelected = ep.sourceIndex == selectedSourceIndex &&
+                        ep.episodeIndex == selectedEpisodeIndex
+                    DetailEpisodeButton(
+                        label = ep.displayName.ifBlank { "第${ep.episodeNumber}集" },
+                        isSelected = isSelected,
+                        enabled = ep.playable,
+                        onClick = { onEpisodeClick(ep.sourceIndex, ep.episodeIndex) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(4 - rowEpisodes.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailEpisodeButton(
+    label: String,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(10.dp),
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primary
+            !enabled -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = when {
+            isSelected -> MaterialTheme.colorScheme.onPrimary
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeasonCapsule(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .height(34.dp)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+internal fun DisplayModeChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(8.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .height(30.dp)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
         }
     }
 }
