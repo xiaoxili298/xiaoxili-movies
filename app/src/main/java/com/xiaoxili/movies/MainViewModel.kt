@@ -3,6 +3,11 @@ package com.xiaoxili.movies
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.xiaoxili.movies.data.AppConfig
 import com.xiaoxili.movies.data.CmsApi
 import com.xiaoxili.movies.data.CmsException
@@ -24,11 +29,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /* ---------------------------- 页面状态模型 ---------------------------- */
 
@@ -59,7 +66,6 @@ data class HomeUiState(
     val error: String? = null,
     val homeScrollIndex: Int = 0,
     val homeScrollOffset: Int = 0,
-    /** 每次重置首页滚动位置时递增，用于拒绝旧页面迟到的保存回调。 */
     val homeScrollResetVersion: Int = 0
 ) {
     val hasFilter: Boolean
@@ -122,14 +128,12 @@ data class DetailUiState(
     val failedSites: List<String>
         get() = cmsResult?.failedSites.orEmpty()
 
-    /** 导演：从 credits.crew 中按 job 筛选并去重。 */
     val directors: List<TmdbCrewMember>
         get() = credits?.crew
             ?.filter { it.job.equals("Director", ignoreCase = true) }
             ?.distinctBy { it.id }
             .orEmpty()
 
-    /** 演员：按 TMDB order 排序，完整保留给 UI 决定折叠展示数量。 */
     val castMembers: List<TmdbCastMember>
         get() = credits?.cast
             ?.sortedBy { it.order }
@@ -142,7 +146,14 @@ data class PlaybackRequest(
     val siteHost: String,
     val sourceName: String,
     val episodeName: String,
-    val episodeIndex: Int
+    val episodeIndex: Int,
+    val movieId: Int? = null
+)
+
+class PlayerSession(
+    val request: PlaybackRequest,
+    val playUrl: String,
+    val player: ExoPlayer
 )
 
 /* ------------------------------ ViewModel ------------------------------ */
@@ -162,13 +173,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _playback = MutableStateFlow<PlaybackRequest?>(null)
     val playback: StateFlow<PlaybackRequest?> = _playback.asStateFlow()
 
+    private val _playerSession = MutableStateFlow<PlayerSession?>(null)
+    val playerSession: StateFlow<PlayerSession?> = _playerSession.asStateFlow()
+
+    private var autoPlayMovieId: Int? = null
+
     private var homeJob: Job? = null
     private var detailJob: Job? = null
     private var cmsJob: Job? = null
     private var creditsJob: Job? = null
     private var similarJob: Job? = null
-    /** 详情页返回栈：从相似电影进入新详情前，保存上一部电影的完整状态。 */
+
     private val detailBackStack = mutableListOf<DetailUiState>()
+
+    private val playbackDataSourceFactory by lazy {
+        OkHttpDataSource.Factory(
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+        ).setUserAgent(
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
+        )
+    }
 
     val genreOptions: List<GenreOption> = listOf(
         GenreOption("全部", null),
@@ -211,6 +241,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshHome()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        releasePlayerSession()
     }
 
     /* ------------------------------ 首页 ------------------------------ */
@@ -375,10 +410,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startDetail(movieId, title, year)
     }
 
-    /**
-     * 从当前详情页打开一部相似电影。
-     * 顺序必须是：先保存当前滚动位置，再把更新后的完整详情状态压栈，最后加载新电影。
-     */
     fun openSimilarMovie(
         sourceMovieId: Int,
         movie: TmdbMovieSummary,
@@ -391,24 +422,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.isLoadingDetail || current.detail == null) return
         if (scrollIndex < 0 || scrollOffset < 0) return
 
-        // 先写入滚动位置，压栈时拿到的才是包含最新位置的完整状态。
         saveDetailScrollPosition(sourceMovieId, scrollIndex, scrollOffset)
         val savedState = _detailState.value
         if (savedState.movieId != sourceMovieId) return
 
         detailBackStack.add(savedState)
-        startDetail(movie.id, movie.title, movie.releaseYear)
+        startDetail(
+            movieId = movie.id,
+            fallbackTitle = movie.title,
+            fallbackYear = movie.releaseYear,
+            clearPlayback = false
+        )
     }
 
-    /**
-     * 返回上一部相似电影。
-     * @return true 表示已恢复上一部详情；false 表示返回栈为空，应由页面返回首页。
-     */
     fun backToPreviousDetail(): Boolean {
         if (detailBackStack.isEmpty()) return false
         val previous = detailBackStack.removeAt(detailBackStack.lastIndex)
 
-        // 先取消当前电影的请求，避免迟到结果覆盖恢复后的旧电影状态。
         detailJob?.cancel()
         cmsJob?.cancel()
         creditsJob?.cancel()
@@ -416,7 +446,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         _detailState.value = previous
 
-        // 只恢复离开时仍在加载的任务；已经完成的数据保持原样，不重复请求。
         val movieId = previous.movieId
         if (movieId != null) {
             if (previous.isLoadingCredits) {
@@ -443,14 +472,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startDetail(movieId, state.movieTitle, state.movieYear)
     }
 
-    private fun startDetail(movieId: Int, fallbackTitle: String, fallbackYear: Int?) {
+    private fun startDetail(
+        movieId: Int,
+        fallbackTitle: String,
+        fallbackYear: Int?,
+        clearPlayback: Boolean = true
+    ) {
         if (movieId <= 0) return
-        homeJob?.let { /* 首页加载不打断 */ }
         detailJob?.cancel()
         cmsJob?.cancel()
         creditsJob?.cancel()
         similarJob?.cancel()
-        _playback.value = null
+
+        if (clearPlayback) {
+            clearPlayback()
+        }
 
         _detailState.value = DetailUiState(
             movieId = movieId,
@@ -466,8 +502,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val detail = tmdbApi.movieDetail(movieId)
-
-                // 详情返回后先校验当前电影，防止旧请求覆盖新电影状态。
                 if (_detailState.value.movieId != movieId) return@launch
 
                 val title = detail.title.ifBlank { fallbackTitle }.trim()
@@ -489,7 +523,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // 详情成功且已上映后，独立加载演职员与相似电影；失败不会影响详情和片源搜索。
                 loadCredits(movieId)
                 loadSimilar(movieId)
 
@@ -504,7 +537,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 失败分支同样校验，避免旧电影的错误覆盖新电影。
                 if (_detailState.value.movieId != movieId) return@launch
                 _detailState.value = _detailState.value.copy(
                     isLoadingDetail = false,
@@ -627,7 +659,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 var result = cmsApi.search(title, year)
 
-                // 中文站名与 TMDB 原始片名不一致时，用原始片名再搜一次（仍然是“片名+年份”，不做推荐）。
                 if (result.isEmpty && !originalTitle.isNullOrBlank() && originalTitle.trim() != title.trim()) {
                     val altResult = cmsApi.search(originalTitle.trim(), year)
                     if (!altResult.isEmpty) {
@@ -635,7 +666,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // CMS 成功返回后校验当前电影，旧电影结果直接丢弃。
                 if (_detailState.value.movieId != movieId) return@launch
 
                 _detailState.value = _detailState.value.copy(
@@ -648,7 +678,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // CMS 失败分支同样校验，避免旧电影错误覆盖新电影。
                 if (_detailState.value.movieId != movieId) return@launch
                 _detailState.value = _detailState.value.copy(
                     isSearchingSources = false,
@@ -686,14 +715,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val index = state.selectedEpisodeIndex.coerceIn(0, episodes.lastIndex.coerceAtLeast(0))
         val episode = episodes.getOrNull(index) ?: episodes.firstOrNull() ?: return
 
-        _playback.value = PlaybackRequest(
+        val request = PlaybackRequest(
             url = episode.url,
             movieTitle = state.movieTitle,
             siteHost = ref.match.siteHost,
             sourceName = ref.source.name,
             episodeName = episode.name,
-            episodeIndex = index
+            episodeIndex = index,
+            movieId = state.movieId
         )
+        startPlayback(request)
     }
 
     fun playEpisode(sourceIndex: Int, episodeIndex: Int) {
@@ -702,16 +733,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playSelectedEpisode()
     }
 
+    fun requestAutoPlayForCurrentMovie() {
+        autoPlayMovieId = _detailState.value.movieId
+    }
+
+    fun consumeAutoPlayFor(movieId: Int): Boolean {
+        if (autoPlayMovieId != movieId) return false
+        autoPlayMovieId = null
+        return true
+    }
+
+    fun pausePlaybackForNavigation() {
+        _playerSession.value?.player?.pause()
+    }
+
+    fun retryPlayback() {
+        val session = _playerSession.value ?: return
+        val url = session.playUrl
+        if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) return
+        session.player.setMediaItem(buildMediaItem(url))
+        session.player.prepare()
+        session.player.playWhenReady = true
+    }
+
     fun clearPlayback() {
+        releasePlayerSession()
         _playback.value = null
+        autoPlayMovieId = null
+    }
+
+    private fun startPlayback(request: PlaybackRequest) {
+        releasePlayerSession()
+        autoPlayMovieId = null
+
+        val url = extractEpisodeUrl(request.url)
+        val validUrl = url.isNotBlank() && url.startsWith("http", ignoreCase = true)
+
+        val player = ExoPlayer.Builder(getApplication())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSourceFactory))
+            .build()
+            .apply {
+                setHandleAudioBecomingNoisy(true)
+                if (validUrl) {
+                    setMediaItem(buildMediaItem(url))
+                    prepare()
+                    playWhenReady = true
+                }
+            }
+
+        _playerSession.value = PlayerSession(
+            request = request,
+            playUrl = url,
+            player = player
+        )
+        _playback.value = request
+    }
+
+    private fun releasePlayerSession() {
+        val session = _playerSession.value ?: return
+        _playerSession.value = null
+        runCatching { session.player.stop() }
+        runCatching { session.player.release() }
     }
 
     /* ------------------------------ 页面滚动位置 ------------------------------ */
 
-    /**
-     * 保存首页网格滚动位置。
-     * Tab、筛选条件或重置版本已变化时忽略，避免旧页面的 onDispose 覆盖新位置。
-     */
     fun saveHomeScrollPosition(
         tab: HomeTab,
         filter: MovieFilter,
@@ -730,7 +816,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** 保存详情页列表滚动位置；当前详情已切换到别的电影时忽略。 */
     fun saveDetailScrollPosition(
         movieId: Int,
         index: Int,
@@ -781,4 +866,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         is IOException -> "网络异常，请检查连接后重试"
         else -> e.message?.takeIf { it.isNotBlank() } ?: "未知错误"
     }
+}
+
+/* ------------------------------ 播放解析工具 ------------------------------ */
+
+internal fun extractEpisodeUrl(raw: String): String {
+    var text = raw.trim()
+    if (text.isEmpty()) return ""
+
+    if (text.contains("$$$")) {
+        val groups = text.split("$$$")
+        text = groups.firstOrNull { it.contains("http", ignoreCase = true) } ?: groups.first()
+    }
+
+    if (text.contains("#")) {
+        val items = text.split("#")
+        text = items.firstOrNull {
+            it.contains("http://", ignoreCase = true) || it.contains("https://", ignoreCase = true)
+        } ?: items.first()
+    }
+
+    val dollarIndex = text.indexOf('$')
+    if (dollarIndex >= 0) {
+        val candidate = text.substring(dollarIndex + 1).trim()
+        if (candidate.startsWith("http", ignoreCase = true)) {
+            text = candidate
+        }
+    }
+
+    return text.trim()
+}
+
+internal fun buildMediaItem(url: String): MediaItem {
+    val lower = url.lowercase(Locale.US)
+    val builder = MediaItem.Builder().setUri(url)
+    when {
+        lower.contains(".m3u8") -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        lower.contains(".mpd") -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        lower.contains(".mp4") -> builder.setMimeType(MimeTypes.APPLICATION_MP4)
+    }
+    return builder.build()
 }
