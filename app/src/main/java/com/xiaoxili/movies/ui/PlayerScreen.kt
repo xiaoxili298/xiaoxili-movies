@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,11 +113,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.xiaoxili.movies.CmsSourceRef
 import com.xiaoxili.movies.DetailUiState
-import com.xiaoxili.movies.EpisodeDisplayMode
+import com.xiaoxili.movies.EpisodeViewMode
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.PlaybackRequest
 import com.xiaoxili.movies.PlayerSession
-import com.xiaoxili.movies.SeasonEpisodeUi
 import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.TmdbTvSummary
@@ -432,8 +432,8 @@ fun PlayerScreen(
                                     onEpisodeClick = { sourceIndex, episodeIndex ->
                                         viewModel.playEpisode(sourceIndex, episodeIndex)
                                     },
-                                    onDisplayModeChange = viewModel::setEpisodeDisplayMode,
-                                    onSeasonSelect = viewModel::selectSeason
+                                    onSeasonSelect = viewModel::selectTvSeason,
+                                    onEpisodeModeSelect = viewModel::selectEpisodeViewMode
                                 )
                             }
                         }
@@ -1484,8 +1484,8 @@ private fun SourceCard(
     state: DetailUiState,
     onSelect: (Int) -> Unit,
     onEpisodeClick: (Int, Int) -> Unit,
-    onDisplayModeChange: (EpisodeDisplayMode) -> Unit,
-    onSeasonSelect: (Int) -> Unit
+    onSeasonSelect: (Int) -> Unit,
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1506,8 +1506,8 @@ private fun SourceCard(
             EpisodeSelector(
                 state = state,
                 onEpisodeClick = onEpisodeClick,
-                onDisplayModeChange = onDisplayModeChange,
-                onSeasonSelect = onSeasonSelect
+                onSeasonSelect = onSeasonSelect,
+                onEpisodeModeSelect = onEpisodeModeSelect
             )
         }
     }
@@ -1667,20 +1667,101 @@ private fun SourceLineButton(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodeSelector(
     state: DetailUiState,
     onEpisodeClick: (Int, Int) -> Unit,
-    onDisplayModeChange: (EpisodeDisplayMode) -> Unit,
-    onSeasonSelect: (Int) -> Unit
+    onSeasonSelect: (Int) -> Unit,
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
 ) {
     val selectedSourceIndex = state.selectedSourceIndex
-    val episodes: List<SeasonEpisodeUi> = state.seasonEpisodes
-    val hasEpisodes = episodes.isNotEmpty()
+    val ref = state.selectedSourceRef
     val isTv = state.mediaType == MediaType.TV
+    val seasons = state.tvSeasons
+    val displayedEpisodes = state.displayedEpisodes
+    val originalEpisodes = ref?.source?.episodes.orEmpty()
+    val hasDisplayed = displayedEpisodes.isNotEmpty()
+    val resolution = state.seasonResolution
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (isTv && state.hasMultipleTvSeasons) {
+            Text(
+                text = "选择季",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(items = seasons, key = { it.seasonNumber }) { season ->
+                    SourceLineButton(
+                        label = if (season.seasonNumber == 0) {
+                            "特别篇"
+                        } else {
+                            "第${season.seasonNumber}季"
+                        },
+                        isSelected = state.selectedSeasonNumber == season.seasonNumber,
+                        onClick = { onSeasonSelect(season.seasonNumber) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (isTv) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "展示方式",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                SourceLineButton(
+                    label = "按季",
+                    isSelected = state.episodeViewMode == EpisodeViewMode.BY_SEASON,
+                    onClick = { onEpisodeModeSelect(EpisodeViewMode.BY_SEASON) }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                SourceLineButton(
+                    label = "全部",
+                    isSelected = state.episodeViewMode == EpisodeViewMode.ALL,
+                    onClick = { onEpisodeModeSelect(EpisodeViewMode.ALL) }
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (state.isLoadingSeasonDetail) {
+                SectionLoading("正在加载当前季信息…")
+            }
+            state.seasonDetailError?.takeIf { it.isNotBlank() }?.let { error ->
+                Text(
+                    text = "季信息加载失败：$error",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            resolution.message?.takeIf { it.isNotBlank() }?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (state.cmsUsedWholeSeriesFallback) {
+                Text(
+                    text = "按季未命中，已回退搜索整剧源",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "剧集",
@@ -1689,53 +1770,16 @@ private fun EpisodeSelector(
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = if (hasEpisodes) "共 ${episodes.size} 集" else "暂无剧集",
+                text = if (hasDisplayed) "共 ${displayedEpisodes.size} 集" else "暂无剧集",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        if (isTv) {
-            if (state.showSeasonCapsules) {
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    state.seasons.forEach { season ->
-                        SeasonCapsule(
-                            label = if (season.seasonNumber == 0) "特别篇" else "第${season.seasonNumber}季",
-                            isSelected = state.selectedSeasonNumber == season.seasonNumber,
-                            onClick = { onSeasonSelect(season.seasonNumber) }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DisplayModeChip(
-                    label = "按季",
-                    isSelected = state.episodeDisplayMode == EpisodeDisplayMode.BY_SEASON,
-                    onClick = { onDisplayModeChange(EpisodeDisplayMode.BY_SEASON) }
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                DisplayModeChip(
-                    label = "全部",
-                    isSelected = state.episodeDisplayMode == EpisodeDisplayMode.ALL,
-                    onClick = { onDisplayModeChange(EpisodeDisplayMode.ALL) }
-                )
-            }
-        }
-
-        if (hasEpisodes) {
+        if (hasDisplayed) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (isTv && state.episodeDisplayMode == EpisodeDisplayMode.BY_SEASON) {
-                    "点击当前季剧集直接播放"
-                } else {
-                    "点击剧集直接播放"
-                },
+                text = "点击剧集直接播放",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1743,20 +1787,31 @@ private fun EpisodeSelector(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (hasEpisodes) {
+        if (hasDisplayed) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                episodes.chunked(4).forEach { rowEpisodes ->
+                displayedEpisodes.chunked(4).forEachIndexed { rowIndex, rowEpisodes ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        rowEpisodes.forEach { ep ->
-                            val isSelected = ep.sourceIndex == selectedSourceIndex &&
-                                ep.episodeIndex == state.selectedEpisodeIndex
+                        rowEpisodes.forEachIndexed { columnIndex, indexedEpisode ->
+                            val displayIndex = rowIndex * 4 + columnIndex
+                            val episode = indexedEpisode.episode
+                            val label = if (
+                                isTv &&
+                                state.episodeViewMode == EpisodeViewMode.BY_SEASON &&
+                                resolution.relativeLabels
+                            ) {
+                                "第${displayIndex + 1}集"
+                            } else {
+                                episode.name.ifBlank { "第${indexedEpisode.originalIndex + 1}集" }
+                            }
                             EpisodeButton(
-                                label = ep.displayName.ifBlank { "第${ep.episodeNumber}集" },
-                                isSelected = isSelected,
-                                onClick = { onEpisodeClick(ep.sourceIndex, ep.episodeIndex) },
+                                label = label,
+                                isSelected = state.selectedEpisodeIndex == indexedEpisode.originalIndex,
+                                onClick = {
+                                    onEpisodeClick(selectedSourceIndex, indexedEpisode.originalIndex)
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1766,25 +1821,27 @@ private fun EpisodeSelector(
                     }
                 }
             }
-        } else if (isTv && state.episodeDisplayMode == EpisodeDisplayMode.BY_SEASON && state.matches.isNotEmpty()) {
+        } else if (isTv && originalEpisodes.isNotEmpty()) {
             Text(
-                text = "当前季无法按集对齐，可切换到「全部」查看原始剧集",
+                text = "当前季未匹配到剧集，可切换“全部”查看原始全集。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        val ref = state.selectedSourceRef
-        if (ref != null && hasEpisodes) {
+        if (ref != null && hasDisplayed) {
             Spacer(modifier = Modifier.height(12.dp))
-            val selected = episodes.firstOrNull {
-                it.sourceIndex == selectedSourceIndex && it.episodeIndex == state.selectedEpisodeIndex
-            } ?: episodes.first()
+            val selectedIndexed = displayedEpisodes.firstOrNull {
+                it.originalIndex == state.selectedEpisodeIndex
+            } ?: displayedEpisodes.first()
+            val episode = selectedIndexed.episode
             Button(
-                onClick = { onEpisodeClick(selected.sourceIndex, selected.episodeIndex) },
+                onClick = {
+                    onEpisodeClick(selectedSourceIndex, selectedIndexed.originalIndex)
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("播放 ${selected.displayName.ifBlank { "第${selected.episodeNumber}集" }}")
+                Text("播放 ${episode.name.ifBlank { "第${selectedIndexed.originalIndex + 1}集" }}")
             }
         }
     }
