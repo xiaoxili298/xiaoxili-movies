@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -121,7 +122,9 @@ fun DetailScreen(
         item(key = "hero") {
             DetailHero(
                 state = state,
-                onBack = onBack
+                onBack = onBack,
+                isFavorite = state.isFavorite,
+                onToggleFavorite = viewModel::toggleCurrentFavorite
             )
         }
 
@@ -251,7 +254,9 @@ internal fun RemoteImage(
 @Composable
 private fun DetailHero(
     state: DetailUiState,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit
 ) {
     val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
     val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
@@ -259,6 +264,7 @@ private fun DetailHero(
     val imagePath = posterPath?.takeIf { it.isNotBlank() } ?: state.detail?.backdropPath
     val usingPoster = !posterPath.isNullOrBlank()
     val background = MaterialTheme.colorScheme.background
+    val extraColors = LocalCinemaColors.current
 
     val tags = buildList {
         state.movieYear?.let { add(it.toString()) }
@@ -352,6 +358,27 @@ private fun DetailHero(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
                 tint = Color.White
+            )
+        }
+
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(end = 8.dp, top = 6.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.35f))
+        ) {
+            Icon(
+                imageVector = if (isFavorite) {
+                    Icons.Rounded.Star
+                } else {
+                    Icons.Outlined.StarBorder
+                },
+                contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                tint = if (isFavorite) extraColors.rating else Color.White
             )
         }
     }
