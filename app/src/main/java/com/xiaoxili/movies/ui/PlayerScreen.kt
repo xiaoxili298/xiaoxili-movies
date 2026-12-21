@@ -268,8 +268,10 @@ fun PlayerScreen(
 
     LaunchedEffect(state.mediaType, state.movieId, state.allSources, session) {
         val movieId = state.movieId ?: return@LaunchedEffect
-        val hasMatchingSession = session?.request?.mediaType == state.mediaType &&
-            session.request.movieId == movieId
+        val currentSession = session
+        val hasMatchingSession = currentSession != null &&
+            currentSession.request.mediaType == state.mediaType &&
+            currentSession.request.movieId == movieId
         if (hasMatchingSession) {
             viewModel.consumeAutoPlayFor(state.mediaType, movieId)
             return@LaunchedEffect
