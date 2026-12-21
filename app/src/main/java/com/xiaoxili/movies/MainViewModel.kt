@@ -14,8 +14,11 @@ import com.xiaoxili.movies.data.CmsException
 import com.xiaoxili.movies.data.CmsMatch
 import com.xiaoxili.movies.data.CmsSearchResult
 import com.xiaoxili.movies.data.FavoriteItem
+import com.xiaoxili.movies.data.IndexedEpisode
 import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.PlaySource
+import com.xiaoxili.movies.data.SeasonResolution
+import com.xiaoxili.movies.data.SeasonResolutionMode
 import com.xiaoxili.movies.data.TmdbApi
 import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCreditsResponse
@@ -25,11 +28,13 @@ import com.xiaoxili.movies.data.TmdbFilter
 import com.xiaoxili.movies.data.TmdbMovieDetail
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.TmdbPagedResponse
+import com.xiaoxili.movies.data.TmdbSeasonDetail
+import com.xiaoxili.movies.data.TmdbSeasonSummary
 import com.xiaoxili.movies.data.TmdbTvDetail
 import com.xiaoxili.movies.data.TmdbTvSummary
 import com.xiaoxili.movies.data.WatchHistoryItem
-import com.xiaoxili.movies.data.hasSeasonMarker
-import com.xiaoxili.movies.data.matchesSeason
+import com.xiaoxili.movies.data.parseSeasonInfo
+import com.xiaoxili.movies.data.resolveSeasonEpisodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +63,11 @@ enum class HomeTab(val label: String) {
     POPULAR("热门"),
     NOW_PLAYING("上映"),
     TOP_RATED("高分")
+}
+
+enum class EpisodeViewMode {
+    BY_SEASON,
+    ALL
 }
 
 data class MovieFilter(
@@ -131,30 +141,6 @@ data class CmsSourceRef(
         get() = "${match.siteHost} · ${source.name}"
 }
 
-/* -------------------- 季 / 集显示模型 -------------------- */
-
-data class SeasonOption(
-    val seasonNumber: Int,
-    val name: String,
-    val episodeCount: Int,
-    val airDate: String,
-    val posterPath: String?
-)
-
-enum class EpisodeDisplayMode {
-    BY_SEASON,  // 按季
-    ALL         // 全部
-}
-
-data class SeasonEpisodeUi(
-    val episodeNumber: Int,
-    val displayName: String,
-    val seasonNumber: Int,
-    val sourceIndex: Int,
-    val episodeIndex: Int,
-    val playable: Boolean
-)
-
 data class DetailUiState(
     val mediaType: MediaType = MediaType.MOVIE,
     val movieId: Int? = null,
@@ -177,13 +163,15 @@ data class DetailUiState(
     val similarError: String? = null,
     val selectedSourceIndex: Int = 0,
     val selectedEpisodeIndex: Int = 0,
+    val selectedSeasonNumber: Int = 1,
+    val seasonDetail: TmdbSeasonDetail? = null,
+    val isLoadingSeasonDetail: Boolean = false,
+    val seasonDetailError: String? = null,
+    val episodeViewMode: EpisodeViewMode = EpisodeViewMode.BY_SEASON,
+    val cmsUsedWholeSeriesFallback: Boolean = false,
     val detailScrollIndex: Int = 0,
     val detailScrollOffset: Int = 0,
-    val isFavorite: Boolean = false,
-    val seasons: List<SeasonOption> = emptyList(),
-    val selectedSeasonNumber: Int = 1,
-    val episodeDisplayMode: EpisodeDisplayMode = EpisodeDisplayMode.BY_SEASON,
-    val seasonEpisodes: List<SeasonEpisodeUi> = emptyList()
+    val isFavorite: Boolean = false
 ) {
     val matches: List<CmsMatch>
         get() = cmsResult?.matches.orEmpty()
@@ -209,6 +197,89 @@ data class DetailUiState(
     val failedSites: List<String>
         get() = cmsResult?.failedSites.orEmpty()
 
+    val tvSeasons: List<TmdbSeasonSummary>
+        get() {
+            if (mediaType != MediaType.TV) return emptyList()
+            val detailSeasons = tvDetail?.seasons.orEmpty()
+                .filter { it.seasonNumber >= 0 && (it.seasonNumber > 0 || it.episodeCount > 0) }
+            if (detailSeasons.isNotEmpty()) {
+                return detailSeasons.sortedWith(
+                    compareBy<TmdbSeasonSummary> { if (it.seasonNumber == 0) 1 else 0 }
+                        .thenBy { it.seasonNumber }
+                )
+            }
+            val count = tvDetail?.numberOfSeasons ?: 0
+            if (count > 0) {
+                return (1..count).map { number ->
+                    TmdbSeasonSummary(
+                        seasonNumber = number,
+                        name = "第${number}季",
+                        episodeCount = 0
+                    )
+                }
+            }
+            return emptyList()
+        }
+
+    val hasMultipleTvSeasons: Boolean
+        get() = mediaType == MediaType.TV && (
+            tvSeasons.count { it.seasonNumber > 0 } > 1 ||
+                tvSeasons.any { it.seasonNumber == 0 && it.episodeCount > 0 }
+            )
+
+    private val selectedSourceIsSeasonSpecific: Boolean
+        get() {
+            val ref = selectedSourceRef ?: return false
+            val text = listOf(ref.match.vodName, ref.match.vodSub, ref.match.vodRemarks)
+                .joinToString(" ")
+            val info = parseSeasonInfo(text)
+            return !info.isRange && (
+                (selectedSeasonNumber == 0 && info.isSpecial) ||
+                    info.seasonNumber == selectedSeasonNumber
+                )
+        }
+
+    val seasonResolution: SeasonResolution
+        get() {
+            val episodes = selectedSourceRef?.source?.episodes.orEmpty()
+            if (mediaType != MediaType.TV) {
+                return SeasonResolution(
+                    originalIndexes = episodes.indices.toList(),
+                    mode = SeasonResolutionMode.ALL,
+                    message = null,
+                    isReliable = true
+                )
+            }
+            if (episodeViewMode == EpisodeViewMode.ALL) {
+                return SeasonResolution(
+                    originalIndexes = episodes.indices.toList(),
+                    mode = SeasonResolutionMode.ALL,
+                    message = null,
+                    isReliable = true
+                )
+            }
+            val ref = selectedSourceRef ?: return SeasonResolution(
+                originalIndexes = emptyList(),
+                mode = SeasonResolutionMode.UNRESOLVED_ALL,
+                message = "暂无可展示的片源",
+                isReliable = false
+            )
+            return resolveSeasonEpisodes(
+                source = ref.source,
+                seasonNumber = selectedSeasonNumber,
+                tmdbSeasons = tvSeasons,
+                sourceIsSeasonSpecific = selectedSourceIsSeasonSpecific
+            )
+        }
+
+    val displayedEpisodes: List<IndexedEpisode>
+        get() {
+            val episodes = selectedSourceRef?.source?.episodes.orEmpty()
+            return seasonResolution.originalIndexes.mapNotNull { index ->
+                episodes.getOrNull(index)?.let { IndexedEpisode(index, it) }
+            }
+        }
+
     val directors: List<TmdbCrewMember>
         get() = credits?.crew
             ?.filter { it.job.equals("Director", ignoreCase = true) }
@@ -224,9 +295,6 @@ data class DetailUiState(
         get() = credits?.cast
             ?.sortedBy { it.order }
             .orEmpty()
-
-    val showSeasonCapsules: Boolean
-        get() = seasons.size > 1 || seasons.any { it.seasonNumber == 0 }
 }
 
 data class PlaybackRequest(
@@ -289,6 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cmsJob: Job? = null
     private var creditsJob: Job? = null
     private var similarJob: Job? = null
+    private var seasonJob: Job? = null
 
     private val detailBackStack = mutableListOf<DetailUiState>()
 
@@ -373,6 +442,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        seasonJob?.cancel()
         releasePlayerSession()
     }
 
@@ -989,6 +1059,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cmsJob?.cancel()
         creditsJob?.cancel()
         similarJob?.cancel()
+        seasonJob?.cancel()
 
         _detailState.value = previous.copy(
             isFavorite = previous.movieId?.let {
@@ -1004,6 +1075,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (previous.isLoadingSimilar && previous.mediaType == MediaType.MOVIE) {
                 loadSimilar(movieId)
             }
+            if (previous.isLoadingSeasonDetail && previous.mediaType == MediaType.TV) {
+                loadTvSeasonDetail(movieId, previous.selectedSeasonNumber)
+            }
             if (previous.isSearchingSources) {
                 val originalTitle = if (previous.mediaType == MediaType.TV) {
                     previous.tvDetail?.originalName
@@ -1015,8 +1089,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     previous.movieTitle,
                     originalTitle,
                     previous.movieYear,
-                    previous.mediaType,
-                    previous.seasons
+                    previous.mediaType
                 )
             }
         }
@@ -1044,6 +1117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cmsJob?.cancel()
         creditsJob?.cancel()
         similarJob?.cancel()
+        seasonJob?.cancel()
 
         if (clearPlayback) {
             clearPlayback()
@@ -1125,6 +1199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cmsJob?.cancel()
         creditsJob?.cancel()
         similarJob?.cancel()
+        seasonJob?.cancel()
 
         if (clearPlayback) {
             clearPlayback()
@@ -1152,6 +1227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val title = detail.name.ifBlank { fallbackTitle }.trim()
                 val year = detail.releaseYear ?: fallbackYear
+                val defaultSeason = defaultTvSeasonNumber(detail)
                 val recommendations = detail.recommendations?.results
                     .orEmpty()
                     .asSequence()
@@ -1165,23 +1241,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .take(20)
                     .toList()
 
-                val seasons = detail.seasons
-                    .map { s ->
-                        SeasonOption(
-                            seasonNumber = s.seasonNumber,
-                            name = s.name,
-                            episodeCount = s.episodeCount,
-                            airDate = s.airDate,
-                            posterPath = s.posterPath
-                        )
-                    }
-                    .sortedBy { it.seasonNumber }
-
-                val defaultSeason = seasons.firstOrNull { it.seasonNumber == 1 }?.seasonNumber
-                    ?: seasons.firstOrNull { it.seasonNumber >= 1 }?.seasonNumber
-                    ?: seasons.firstOrNull()?.seasonNumber
-                    ?: 1
-
                 _detailState.value = _detailState.value.copy(
                     tvDetail = detail,
                     movieTitle = title,
@@ -1194,9 +1253,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     similarTv = recommendations,
                     isLoadingSimilar = false,
                     similarError = null,
-                    isFavorite = config.isFavorite(MediaType.TV, tvId),
-                    seasons = seasons,
-                    selectedSeasonNumber = defaultSeason
+                    selectedSeasonNumber = defaultSeason,
+                    seasonDetail = null,
+                    isLoadingSeasonDetail = false,
+                    seasonDetailError = null,
+                    episodeViewMode = EpisodeViewMode.BY_SEASON,
+                    cmsUsedWholeSeriesFallback = false,
+                    isFavorite = config.isFavorite(MediaType.TV, tvId)
                 )
 
                 if (!detail.isReleasedNow()) {
@@ -1214,7 +1277,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                searchSources(tvId, title, detail.originalName, year, MediaType.TV, seasons)
+                loadTvSeasonDetail(tvId, defaultSeason)
+                searchSources(tvId, title, detail.originalName, year, MediaType.TV)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1227,6 +1291,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    private fun defaultTvSeasonNumber(detail: TmdbTvDetail): Int {
+        val seasons = detail.seasons.filter {
+            it.seasonNumber >= 0 && (it.seasonNumber > 0 || it.episodeCount > 0)
+        }
+        return seasons.firstOrNull { it.seasonNumber == 1 }?.seasonNumber
+            ?: seasons.filter { it.seasonNumber > 0 }.minOfOrNull { it.seasonNumber }
+            ?: seasons.firstOrNull()?.seasonNumber
+            ?: 1
+    }
+
+    fun selectTvSeason(seasonNumber: Int) {
+        val state = _detailState.value
+        if (state.mediaType != MediaType.TV) return
+        val tvId = state.movieId ?: return
+        if (state.selectedSeasonNumber == seasonNumber) return
+
+        cmsJob?.cancel()
+        seasonJob?.cancel()
+
+        _detailState.value = state.copy(
+            selectedSeasonNumber = seasonNumber,
+            seasonDetail = null,
+            isLoadingSeasonDetail = true,
+            seasonDetailError = null,
+            episodeViewMode = EpisodeViewMode.BY_SEASON,
+            selectedSourceIndex = 0,
+            selectedEpisodeIndex = 0,
+            cmsResult = null,
+            cmsError = null,
+            isSearchingSources = true,
+            cmsUsedWholeSeriesFallback = false
+        )
+
+        loadTvSeasonDetail(tvId, seasonNumber)
+        searchSources(
+            tvId,
+            state.movieTitle,
+            state.tvDetail?.originalName,
+            state.movieYear,
+            MediaType.TV
+        )
+    }
+
+    private fun loadTvSeasonDetail(tvId: Int, seasonNumber: Int) {
+        seasonJob?.cancel()
+        _detailState.value = _detailState.value.copy(
+            seasonDetail = null,
+            isLoadingSeasonDetail = true,
+            seasonDetailError = null
+        )
+
+        seasonJob = viewModelScope.launch {
+            try {
+                val detail = tmdbApi.tvSeasonDetail(tvId, seasonNumber)
+                val current = _detailState.value
+                if (current.mediaType != MediaType.TV ||
+                    current.movieId != tvId ||
+                    current.selectedSeasonNumber != seasonNumber
+                ) return@launch
+
+                _detailState.value = current.copy(
+                    seasonDetail = detail,
+                    isLoadingSeasonDetail = false,
+                    seasonDetailError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val current = _detailState.value
+                if (current.mediaType != MediaType.TV ||
+                    current.movieId != tvId ||
+                    current.selectedSeasonNumber != seasonNumber
+                ) return@launch
+                _detailState.value = current.copy(
+                    isLoadingSeasonDetail = false,
+                    seasonDetailError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    fun selectEpisodeViewMode(mode: EpisodeViewMode) {
+        val state = _detailState.value
+        if (state.mediaType != MediaType.TV) return
+        if (state.episodeViewMode == mode) return
+
+        val updated = state.copy(episodeViewMode = mode)
+        val displayed = updated.displayedEpisodes
+        val currentOriginalIndex = updated.selectedEpisodeIndex
+        val targetIndex = if (displayed.any { it.originalIndex == currentOriginalIndex }) {
+            currentOriginalIndex
+        } else {
+            displayed.firstOrNull()?.originalIndex ?: 0
+        }
+        _detailState.value = updated.copy(selectedEpisodeIndex = targetIndex)
     }
 
     /* ------------------------------ 收藏 ------------------------------ */
@@ -1383,8 +1544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.movieTitle,
             originalTitle,
             state.movieYear,
-            state.mediaType,
-            state.seasons
+            state.mediaType
         )
     }
 
@@ -1393,11 +1553,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         title: String,
         originalTitle: String?,
         year: Int?,
-        mediaType: MediaType = MediaType.MOVIE,
-        seasons: List<SeasonOption> = emptyList()
+        mediaType: MediaType = MediaType.MOVIE
     ) {
         val current = _detailState.value
         if (current.mediaType != mediaType || current.movieId != movieId) return
+
+        val requestedSeason = current.selectedSeasonNumber
 
         cmsJob?.cancel()
         _detailState.value = _detailState.value.copy(
@@ -1406,217 +1567,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cmsResult = null,
             selectedSourceIndex = 0,
             selectedEpisodeIndex = 0,
-            seasonEpisodes = emptyList()
+            cmsUsedWholeSeriesFallback = false
         )
 
         cmsJob = viewModelScope.launch {
             try {
-                val result = if (mediaType == MediaType.TV && seasons.isNotEmpty()) {
-                    searchTvWithSeasons(title, originalTitle, year, seasons)
+                val result = if (mediaType == MediaType.TV) {
+                    cmsApi.searchTv(
+                        title = title,
+                        originalTitle = originalTitle,
+                        year = year,
+                        seasonNumber = requestedSeason
+                    )
                 } else {
-                    searchMovieWithFallback(title, originalTitle, year)
+                    var movieResult = cmsApi.search(title, year)
+                    if (movieResult.isEmpty &&
+                        !originalTitle.isNullOrBlank() &&
+                        originalTitle.trim() != title.trim()
+                    ) {
+                        val altResult = cmsApi.search(originalTitle.trim(), year)
+                        if (!altResult.isEmpty) {
+                            movieResult = altResult
+                        }
+                    }
+                    movieResult
                 }
 
-                if (_detailState.value.mediaType != mediaType ||
-                    _detailState.value.movieId != movieId
-                ) return@launch
+                val latest = _detailState.value
+                if (latest.mediaType != mediaType || latest.movieId != movieId) return@launch
+                if (mediaType == MediaType.TV && latest.selectedSeasonNumber != requestedSeason) {
+                    return@launch
+                }
 
-                _detailState.value = _detailState.value.copy(
+                val base = latest.copy(
                     isSearchingSources = false,
                     cmsResult = result,
                     selectedSourceIndex = 0,
                     selectedEpisodeIndex = 0,
-                    cmsError = null
+                    cmsError = null,
+                    cmsUsedWholeSeriesFallback = result.usedWholeSeriesFallback
                 )
-                refreshSeasonEpisodes()
+                val firstOriginalIndex = base.displayedEpisodes.firstOrNull()?.originalIndex ?: 0
+                _detailState.value = base.copy(selectedEpisodeIndex = firstOriginalIndex)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_detailState.value.mediaType != mediaType ||
-                    _detailState.value.movieId != movieId
-                ) return@launch
-                _detailState.value = _detailState.value.copy(
+                val latest = _detailState.value
+                if (latest.mediaType != mediaType || latest.movieId != movieId) return@launch
+                if (mediaType == MediaType.TV && latest.selectedSeasonNumber != requestedSeason) {
+                    return@launch
+                }
+                _detailState.value = latest.copy(
                     isSearchingSources = false,
                     cmsError = humanMessage(e)
                 )
             }
         }
-    }
-
-    private suspend fun searchMovieWithFallback(
-        title: String,
-        originalTitle: String?,
-        year: Int?
-    ): CmsSearchResult {
-        var result = cmsApi.search(title, year)
-        if (result.isEmpty && !originalTitle.isNullOrBlank() && originalTitle.trim() != title.trim()) {
-            val altResult = cmsApi.search(originalTitle.trim(), year)
-            if (!altResult.isEmpty) {
-                result = altResult
-            }
-        }
-        return result
-    }
-
-    /**
-     * 电视剧采集源搜索：
-     * 1. 先按季搜索（剧名+第N季 / Season N / S0N），命中按季条目优先；
-     * 2. 再回退整剧搜索；
-     * 3. 仍为空则用原名再搜一次。
-     */
-    private suspend fun searchTvWithSeasons(
-        title: String,
-        originalTitle: String?,
-        year: Int?,
-        seasons: List<SeasonOption>
-    ): CmsSearchResult {
-        val allMatches = mutableListOf<CmsMatch>()
-        val failedSites = mutableSetOf<String>()
-
-        val positiveSeasons = seasons.filter { it.seasonNumber >= 1 }.sortedBy { it.seasonNumber }
-
-        // 按季搜索
-        for (season in positiveSeasons) {
-            val seasonYear = season.airDate.take(4).toIntOrNull() ?: year
-            val queries = listOf(
-                "$title 第${season.seasonNumber}季",
-                "$title Season ${season.seasonNumber}",
-                "$title S%02d".format(season.seasonNumber)
-            )
-            for (query in queries) {
-                val result = runCatching { cmsApi.search(query, seasonYear) }.getOrNull() ?: continue
-                failedSites.addAll(result.failedSites)
-                val seasonMatches = result.matches.filter { it.matchesSeason(season.seasonNumber) }
-                if (seasonMatches.isNotEmpty()) {
-                    allMatches.addAll(seasonMatches)
-                    break
-                }
-            }
-        }
-
-        // 回退整剧
-        val wholeResult = runCatching { cmsApi.search(title, year) }.getOrNull()
-        if (wholeResult != null) {
-            failedSites.addAll(wholeResult.failedSites)
-            allMatches.addAll(wholeResult.matches)
-        }
-
-        // 原名再试
-        if (allMatches.isEmpty() && !originalTitle.isNullOrBlank() && originalTitle.trim() != title.trim()) {
-            val altResult = runCatching { cmsApi.search(originalTitle.trim(), year) }.getOrNull()
-            if (altResult != null) {
-                failedSites.addAll(altResult.failedSites)
-                allMatches.addAll(altResult.matches)
-            }
-        }
-
-        val distinctMatches = allMatches.distinctBy {
-            it.siteHost + "|" + it.vodId + "|" + it.playSources.joinToString { s -> s.episodes.joinToString { e -> e.url } }
-        }
-
-        return CmsSearchResult(distinctMatches, failedSites.toList())
-    }
-
-    /* ------------------------------ 季 / 集显示 ------------------------------ */
-
-    fun selectSeason(seasonNumber: Int) {
-        val state = _detailState.value
-        if (state.mediaType != MediaType.TV) return
-        if (state.selectedSeasonNumber == seasonNumber) return
-        _detailState.value = state.copy(
-            selectedSeasonNumber = seasonNumber,
-            selectedEpisodeIndex = 0
-        )
-        refreshSeasonEpisodes()
-    }
-
-    fun setEpisodeDisplayMode(mode: EpisodeDisplayMode) {
-        val state = _detailState.value
-        if (state.mediaType != MediaType.TV) return
-        if (state.episodeDisplayMode == mode) return
-        _detailState.value = state.copy(
-            episodeDisplayMode = mode,
-            selectedEpisodeIndex = 0
-        )
-        refreshSeasonEpisodes()
-    }
-
-    private fun refreshSeasonEpisodes() {
-        val state = _detailState.value
-        if (state.mediaType != MediaType.TV) return
-        val episodes = computeSeasonEpisodes(state)
-        _detailState.value = state.copy(seasonEpisodes = episodes)
-    }
-
-    private fun computeSeasonEpisodes(state: DetailUiState): List<SeasonEpisodeUi> {
-        val ref = state.selectedSourceRef ?: return emptyList()
-        val source = ref.source
-        val sourceEpisodes = source.episodes
-        if (sourceEpisodes.isEmpty()) return emptyList()
-
-        if (state.episodeDisplayMode == EpisodeDisplayMode.ALL) {
-            return sourceEpisodes.mapIndexed { index, ep ->
-                SeasonEpisodeUi(
-                    episodeNumber = index + 1,
-                    displayName = ep.name,
-                    seasonNumber = 0,
-                    sourceIndex = state.selectedSourceIndex,
-                    episodeIndex = index,
-                    playable = true
-                )
-            }
-        }
-
-        val targetSeason = state.selectedSeasonNumber
-        val match = ref.match
-
-        // 按季条目：直接使用该条目的剧集
-        if (match.matchesSeason(targetSeason)) {
-            return sourceEpisodes.mapIndexed { index, ep ->
-                SeasonEpisodeUi(
-                    episodeNumber = index + 1,
-                    displayName = ep.name,
-                    seasonNumber = targetSeason,
-                    sourceIndex = state.selectedSourceIndex,
-                    episodeIndex = index,
-                    playable = true
-                )
-            }
-        }
-
-        // 整剧条目：按 TMDB 各季集数偏移切分（严格对齐，不硬切）
-        val positiveSeasons = state.seasons
-            .filter { it.seasonNumber >= 1 }
-            .sortedBy { it.seasonNumber }
-
-        if (positiveSeasons.isEmpty()) return emptyList()
-
-        val expectedTotal = positiveSeasons.sumOf { it.episodeCount }
-        if (expectedTotal <= 0 || sourceEpisodes.size != expectedTotal) {
-            // 集数对不上 / 缺集 / 含合集或特别篇：不硬切，保留原始全集由“全部”查看
-            return emptyList()
-        }
-
-        var offset = 0
-        for (season in positiveSeasons) {
-            if (season.seasonNumber == targetSeason) {
-                return (0 until season.episodeCount).map { i ->
-                    val globalIndex = offset + i
-                    val ep = sourceEpisodes.getOrNull(globalIndex)
-                    SeasonEpisodeUi(
-                        episodeNumber = i + 1,
-                        displayName = ep?.name ?: "第${i + 1}集",
-                        seasonNumber = targetSeason,
-                        sourceIndex = state.selectedSourceIndex,
-                        episodeIndex = globalIndex,
-                        playable = ep != null
-                    )
-                }
-            }
-            offset += season.episodeCount
-        }
-
-        return emptyList()
     }
 
     /* ------------------------------ 线路与剧集 ------------------------------ */
@@ -1626,11 +1632,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sources = state.allSources
         if (sources.isEmpty()) return
         val safeIndex = index.coerceIn(0, sources.lastIndex)
-        _detailState.value = state.copy(
-            selectedSourceIndex = safeIndex,
-            selectedEpisodeIndex = 0
-        )
-        refreshSeasonEpisodes()
+        val updated = state.copy(selectedSourceIndex = safeIndex)
+        val targetEpisodeIndex = if (updated.mediaType == MediaType.TV) {
+            updated.displayedEpisodes.firstOrNull()?.originalIndex ?: 0
+        } else {
+            0
+        }
+        _detailState.value = updated.copy(selectedEpisodeIndex = targetEpisodeIndex)
     }
 
     fun selectEpisode(index: Int) {
