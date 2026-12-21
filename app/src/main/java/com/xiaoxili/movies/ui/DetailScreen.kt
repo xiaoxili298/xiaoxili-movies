@@ -70,9 +70,9 @@ import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCrewMember
 import java.util.Locale
 
-internal const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
-internal const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
-internal const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
+private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
+private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
+private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
 private const val CAST_PAGE_SIZE = 4
 private const val MAX_CAST_COUNT = 8
 
@@ -204,7 +204,7 @@ internal fun PaddedSection(content: @Composable () -> Unit) {
     }
 }
 
-internal fun tmdbImageUrl(base: String, path: String?): String? {
+private fun tmdbImageUrl(base: String, path: String?): String? {
     if (path.isNullOrBlank()) return null
     return if (path.startsWith("/")) "$base$path" else "$base/$path"
 }
