@@ -80,29 +80,29 @@ data class TmdbSeasonSummary(
     @SerialName("episode_count") val episodeCount: Int = 0,
     @SerialName("air_date") val airDate: String = "",
     @SerialName("poster_path") val posterPath: String? = null
-) {
-    val isSpecial: Boolean
-        get() = seasonNumber == 0
-}
+)
+
+@Serializable
+data class TmdbEpisode(
+    @SerialName("id") val id: Int = 0,
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("episode_number") val episodeNumber: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("overview") val overview: String = "",
+    @SerialName("air_date") val airDate: String = "",
+    @SerialName("still_path") val stillPath: String? = null,
+    @SerialName("runtime") val runtime: Int? = null
+)
 
 @Serializable
 data class TmdbSeasonDetail(
     @SerialName("id") val id: Int = 0,
     @SerialName("season_number") val seasonNumber: Int = 0,
     @SerialName("name") val name: String = "",
-    @SerialName("episodes") val episodes: List<TmdbEpisode> = emptyList()
-)
-
-@Serializable
-data class TmdbEpisode(
-    @SerialName("id") val id: Int = 0,
-    @SerialName("episode_number") val episodeNumber: Int = 0,
-    @SerialName("season_number") val seasonNumber: Int = 0,
-    @SerialName("name") val name: String = "",
     @SerialName("overview") val overview: String = "",
     @SerialName("air_date") val airDate: String = "",
-    @SerialName("still_path") val stillPath: String? = null,
-    @SerialName("runtime") val runtime: Int? = null
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("episodes") val episodes: List<TmdbEpisode> = emptyList()
 )
 
 @Serializable
@@ -120,18 +120,22 @@ data class TmdbTvDetail(
     @SerialName("number_of_seasons") val numberOfSeasons: Int = 0,
     @SerialName("number_of_episodes") val numberOfEpisodes: Int = 0,
     @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
+    @SerialName("seasons") val seasons: List<TmdbSeasonSummary> = emptyList(),
     @SerialName("created_by") val createdBy: List<TmdbCrewMember> = emptyList(),
     @SerialName("credits") val credits: TmdbCreditsResponse? = null,
-    @SerialName("recommendations") val recommendations: TmdbPagedResponse<TmdbTvSummary>? = null,
-    @SerialName("seasons") val seasons: List<TmdbSeasonSummary> = emptyList()
+    @SerialName("recommendations") val recommendations: TmdbPagedResponse<TmdbTvSummary>? = null
 ) {
     val releaseYear: Int?
         get() = firstAirDate.take(4).toIntOrNull()
 
     val seasonEpisodeText: String
         get() = buildList {
-            if (numberOfSeasons > 0) add("${numberOfSeasons}季")
-            if (numberOfEpisodes > 0) add("${numberOfEpisodes}集")
+            val positiveSeasons = seasons.filter { it.seasonNumber > 0 }
+            val seasonCount = positiveSeasons.size.takeIf { it > 0 } ?: numberOfSeasons
+            val episodeCount = positiveSeasons.sumOf { it.episodeCount }
+                .takeIf { it > 0 } ?: numberOfEpisodes
+            if (seasonCount > 0) add("${seasonCount}季")
+            if (episodeCount > 0) add("${episodeCount}集")
         }.joinToString(" · ")
 
     val runtimeText: String
