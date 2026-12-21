@@ -25,6 +25,7 @@ import com.xiaoxili.movies.data.TmdbFilter
 import com.xiaoxili.movies.data.TmdbMovieDetail
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.TmdbPagedResponse
+import com.xiaoxili.movies.data.TmdbTvDetail
 import com.xiaoxili.movies.data.TmdbTvSummary
 import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.CancellationException
@@ -106,11 +107,13 @@ data class CmsSourceRef(
 }
 
 data class DetailUiState(
+    val mediaType: MediaType = MediaType.MOVIE,
     val movieId: Int? = null,
     val movieTitle: String = "",
     val movieYear: Int? = null,
     val isLoadingDetail: Boolean = false,
     val detail: TmdbMovieDetail? = null,
+    val tvDetail: TmdbTvDetail? = null,
     val detailError: String? = null,
     val unreleased: Boolean = false,
     val isSearchingSources: Boolean = false,
@@ -120,6 +123,7 @@ data class DetailUiState(
     val isLoadingCredits: Boolean = false,
     val creditsError: String? = null,
     val similarMovies: List<TmdbMovieSummary> = emptyList(),
+    val similarTv: List<TmdbTvSummary> = emptyList(),
     val isLoadingSimilar: Boolean = false,
     val similarError: String? = null,
     val selectedSourceIndex: Int = 0,
@@ -158,6 +162,11 @@ data class DetailUiState(
             ?.distinctBy { it.id }
             .orEmpty()
 
+    val tvCreators: List<TmdbCrewMember>
+        get() = tvDetail?.createdBy
+            ?.distinctBy { it.id }
+            .orEmpty()
+
     val castMembers: List<TmdbCastMember>
         get() = credits?.cast
             ?.sortedBy { it.order }
@@ -171,7 +180,8 @@ data class PlaybackRequest(
     val sourceName: String,
     val episodeName: String,
     val episodeIndex: Int,
-    val movieId: Int? = null
+    val movieId: Int? = null,
+    val mediaType: MediaType = MediaType.MOVIE
 )
 
 class PlayerSession(
@@ -212,7 +222,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _playerSession = MutableStateFlow<PlayerSession?>(null)
     val playerSession: StateFlow<PlayerSession?> = _playerSession.asStateFlow()
 
-    private var autoPlayMovieId: Int? = null
+    private var autoPlayMediaType: MediaType? = null
+    private var autoPlayMediaId: Int? = null
 
     private var homeJob: Job? = null
     private var tvJob: Job? = null
@@ -642,6 +653,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startDetail(movieId, title, year)
     }
 
+    fun openTv(tv: TmdbTvSummary) {
+        detailBackStack.clear()
+        startTvDetail(tv.id, tv.name, tv.releaseYear)
+    }
+
+    fun openTvById(tvId: Int, title: String, year: Int?) {
+        detailBackStack.clear()
+        startTvDetail(tvId, title, year)
+    }
+
     fun openSimilarMovie(
         sourceMovieId: Int,
         movie: TmdbMovieSummary,
@@ -650,19 +671,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (movie.id <= 0 || movie.id == sourceMovieId) return
         val current = _detailState.value
-        if (current.movieId != sourceMovieId) return
+        if (current.mediaType != MediaType.MOVIE || current.movieId != sourceMovieId) return
         if (current.isLoadingDetail || current.detail == null) return
         if (scrollIndex < 0 || scrollOffset < 0) return
 
         saveDetailScrollPosition(sourceMovieId, scrollIndex, scrollOffset)
         val savedState = _detailState.value
-        if (savedState.movieId != sourceMovieId) return
+        if (savedState.mediaType != MediaType.MOVIE || savedState.movieId != sourceMovieId) return
 
         detailBackStack.add(savedState)
         startDetail(
             movieId = movie.id,
             fallbackTitle = movie.title,
             fallbackYear = movie.releaseYear,
+            clearPlayback = false
+        )
+    }
+
+    fun openSimilarTv(
+        sourceTvId: Int,
+        tv: TmdbTvSummary,
+        scrollIndex: Int,
+        scrollOffset: Int
+    ) {
+        if (tv.id <= 0 || tv.id == sourceTvId) return
+        val current = _detailState.value
+        if (current.mediaType != MediaType.TV || current.movieId != sourceTvId) return
+        if (current.isLoadingDetail || current.tvDetail == null) return
+        if (scrollIndex < 0 || scrollOffset < 0) return
+
+        saveDetailScrollPosition(sourceTvId, scrollIndex, scrollOffset)
+        val savedState = _detailState.value
+        if (savedState.mediaType != MediaType.TV || savedState.movieId != sourceTvId) return
+
+        detailBackStack.add(savedState)
+        startTvDetail(
+            tvId = tv.id,
+            fallbackTitle = tv.name,
+            fallbackYear = tv.releaseYear,
             clearPlayback = false
         )
     }
@@ -678,24 +724,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         _detailState.value = previous.copy(
             isFavorite = previous.movieId?.let {
-                config.isFavorite(MediaType.MOVIE, it)
+                config.isFavorite(previous.mediaType, it)
             } ?: false
         )
 
         val movieId = previous.movieId
         if (movieId != null) {
-            if (previous.isLoadingCredits) {
+            if (previous.isLoadingCredits && previous.mediaType == MediaType.MOVIE) {
                 loadCredits(movieId)
             }
-            if (previous.isLoadingSimilar) {
+            if (previous.isLoadingSimilar && previous.mediaType == MediaType.MOVIE) {
                 loadSimilar(movieId)
             }
             if (previous.isSearchingSources) {
+                val originalTitle = if (previous.mediaType == MediaType.TV) {
+                    previous.tvDetail?.originalName
+                } else {
+                    previous.detail?.originalTitle
+                }
                 searchSources(
                     movieId,
                     previous.movieTitle,
-                    previous.detail?.originalTitle,
-                    previous.movieYear
+                    originalTitle,
+                    previous.movieYear,
+                    previous.mediaType
                 )
             }
         }
@@ -705,7 +757,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun retryDetail() {
         val state = _detailState.value
         val movieId = state.movieId ?: return
-        startDetail(movieId, state.movieTitle, state.movieYear)
+        if (state.mediaType == MediaType.TV) {
+            startTvDetail(movieId, state.movieTitle, state.movieYear)
+        } else {
+            startDetail(movieId, state.movieTitle, state.movieYear)
+        }
     }
 
     private fun startDetail(
@@ -725,6 +781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         _detailState.value = DetailUiState(
+            mediaType = MediaType.MOVIE,
             movieId = movieId,
             movieTitle = fallbackTitle,
             movieYear = fallbackYear,
@@ -739,7 +796,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val detail = tmdbApi.movieDetail(movieId)
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
 
                 val title = detail.title.ifBlank { fallbackTitle }.trim()
                 val year = detail.releaseYear ?: fallbackYear
@@ -771,11 +830,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                searchSources(movieId, title, detail.originalTitle, year)
+                searchSources(movieId, title, detail.originalTitle, year, MediaType.MOVIE)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
+                _detailState.value = _detailState.value.copy(
+                    isLoadingDetail = false,
+                    detailError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    private fun startTvDetail(
+        tvId: Int,
+        fallbackTitle: String,
+        fallbackYear: Int?,
+        clearPlayback: Boolean = true
+    ) {
+        if (tvId <= 0) return
+        detailJob?.cancel()
+        cmsJob?.cancel()
+        creditsJob?.cancel()
+        similarJob?.cancel()
+
+        if (clearPlayback) {
+            clearPlayback()
+        }
+
+        _detailState.value = DetailUiState(
+            mediaType = MediaType.TV,
+            movieId = tvId,
+            movieTitle = fallbackTitle,
+            movieYear = fallbackYear,
+            isLoadingDetail = true,
+            isFavorite = config.isFavorite(MediaType.TV, tvId)
+        )
+
+        detailJob = viewModelScope.launch {
+            try {
+                if (!tmdbApi.isConfigured) {
+                    throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
+                }
+
+                val detail = tmdbApi.tvDetail(tvId)
+                if (_detailState.value.mediaType != MediaType.TV ||
+                    _detailState.value.movieId != tvId
+                ) return@launch
+
+                val title = detail.name.ifBlank { fallbackTitle }.trim()
+                val year = detail.releaseYear ?: fallbackYear
+                val recommendations = detail.recommendations?.results
+                    .orEmpty()
+                    .asSequence()
+                    .filter {
+                        it.id > 0 &&
+                            it.id != tvId &&
+                            it.isReleased &&
+                            !it.adult
+                    }
+                    .distinctBy { it.id }
+                    .take(20)
+                    .toList()
+
+                _detailState.value = _detailState.value.copy(
+                    tvDetail = detail,
+                    movieTitle = title,
+                    movieYear = year,
+                    isLoadingDetail = false,
+                    detailError = null,
+                    credits = detail.credits ?: TmdbCreditsResponse(id = tvId),
+                    isLoadingCredits = false,
+                    creditsError = null,
+                    similarTv = recommendations,
+                    isLoadingSimilar = false,
+                    similarError = null,
+                    isFavorite = config.isFavorite(MediaType.TV, tvId)
+                )
+
+                if (!detail.isReleasedNow()) {
+                    _detailState.value = _detailState.value.copy(
+                        unreleased = true,
+                        isSearchingSources = false
+                    )
+                    return@launch
+                }
+
+                if (title.isBlank()) {
+                    _detailState.value = _detailState.value.copy(
+                        cmsError = "剧集名称为空，无法搜索采集站"
+                    )
+                    return@launch
+                }
+
+                searchSources(tvId, title, detail.originalName, year, MediaType.TV)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_detailState.value.mediaType != MediaType.TV ||
+                    _detailState.value.movieId != tvId
+                ) return@launch
                 _detailState.value = _detailState.value.copy(
                     isLoadingDetail = false,
                     detailError = humanMessage(e)
@@ -790,15 +947,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _detailState.value
         val movieId = state.movieId ?: return
         if (movieId <= 0) return
-        val detail = state.detail
-        val title = (detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
+        val isTv = state.mediaType == MediaType.TV
+        val title = (if (isTv) state.tvDetail?.name else state.detail?.title)
+            ?: state.movieTitle
+        val posterPath = if (isTv) state.tvDetail?.posterPath else state.detail?.posterPath
+        val year = if (isTv) {
+            state.tvDetail?.releaseYear ?: state.movieYear
+        } else {
+            state.detail?.releaseYear ?: state.movieYear
+        }
+        val voteAverage = if (isTv) {
+            state.tvDetail?.voteAverage ?: 0.0
+        } else {
+            state.detail?.voteAverage ?: 0.0
+        }
+
         val item = FavoriteItem(
-            mediaType = MediaType.MOVIE,
+            mediaType = state.mediaType,
             id = movieId,
-            title = title,
-            posterPath = detail?.posterPath,
-            year = detail?.releaseYear ?: state.movieYear,
-            voteAverage = detail?.voteAverage ?: 0.0,
+            title = title.trim().ifBlank { "未命名影片" },
+            posterPath = posterPath,
+            year = year,
+            voteAverage = voteAverage,
             favoritedAt = System.currentTimeMillis()
         )
         val nowFavorite = config.toggleFavorite(item)
@@ -825,7 +995,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         creditsJob = viewModelScope.launch {
             try {
                 val result = tmdbApi.movieCredits(movieId)
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
                 _detailState.value = _detailState.value.copy(
                     credits = result,
                     isLoadingCredits = false,
@@ -834,7 +1006,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
                 _detailState.value = _detailState.value.copy(
                     isLoadingCredits = false,
                     creditsError = humanMessage(e)
@@ -855,7 +1029,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         similarJob = viewModelScope.launch {
             try {
                 val response = tmdbApi.similarMovies(movieId, page = 1)
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
 
                 val filtered = response.results
                     .asSequence()
@@ -878,7 +1054,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
                 _detailState.value = _detailState.value.copy(
                     isLoadingSimilar = false,
                     similarError = humanMessage(e)
@@ -889,6 +1067,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retryCredits() {
         val state = _detailState.value
+        if (state.mediaType == MediaType.TV) return
         val movieId = state.movieId ?: return
         if (state.unreleased || state.detail == null) return
         loadCredits(movieId)
@@ -896,6 +1075,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retrySimilar() {
         val state = _detailState.value
+        if (state.mediaType == MediaType.TV) return
         val movieId = state.movieId ?: return
         if (state.unreleased || state.detail == null) return
         loadSimilar(movieId)
@@ -905,11 +1085,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _detailState.value
         val movieId = state.movieId ?: return
         if (state.movieTitle.isBlank() || state.unreleased) return
-        searchSources(movieId, state.movieTitle, state.detail?.originalTitle, state.movieYear)
+        val originalTitle = if (state.mediaType == MediaType.TV) {
+            state.tvDetail?.originalName
+        } else {
+            state.detail?.originalTitle
+        }
+        searchSources(
+            movieId,
+            state.movieTitle,
+            originalTitle,
+            state.movieYear,
+            state.mediaType
+        )
     }
 
-    private fun searchSources(movieId: Int, title: String, originalTitle: String?, year: Int?) {
-        if (_detailState.value.movieId != movieId) return
+    private fun searchSources(
+        movieId: Int,
+        title: String,
+        originalTitle: String?,
+        year: Int?,
+        mediaType: MediaType = MediaType.MOVIE
+    ) {
+        val current = _detailState.value
+        if (current.mediaType != mediaType || current.movieId != movieId) return
 
         cmsJob?.cancel()
         _detailState.value = _detailState.value.copy(
@@ -931,7 +1129,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != mediaType ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
 
                 _detailState.value = _detailState.value.copy(
                     isSearchingSources = false,
@@ -943,7 +1143,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_detailState.value.movieId != movieId) return@launch
+                if (_detailState.value.mediaType != mediaType ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
                 _detailState.value = _detailState.value.copy(
                     isSearchingSources = false,
                     cmsError = humanMessage(e)
@@ -987,7 +1189,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sourceName = ref.source.name,
             episodeName = episode.name,
             episodeIndex = index,
-            movieId = state.movieId
+            movieId = state.movieId,
+            mediaType = state.mediaType
         )
         startPlayback(request)
     }
@@ -1000,12 +1203,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestAutoPlayForCurrentMovie() {
         recordCurrentDetailHistory()
-        autoPlayMovieId = _detailState.value.movieId
+        val state = _detailState.value
+        autoPlayMediaType = state.mediaType
+        autoPlayMediaId = state.movieId
     }
 
-    fun consumeAutoPlayFor(movieId: Int): Boolean {
-        if (autoPlayMovieId != movieId) return false
-        autoPlayMovieId = null
+    fun consumeAutoPlayFor(mediaType: MediaType, movieId: Int): Boolean {
+        if (autoPlayMediaType != mediaType || autoPlayMediaId != movieId) return false
+        autoPlayMediaType = null
+        autoPlayMediaId = null
         return true
     }
 
@@ -1025,13 +1231,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPlayback() {
         releasePlayerSession()
         _playback.value = null
-        autoPlayMovieId = null
+        autoPlayMediaType = null
+        autoPlayMediaId = null
     }
 
     private fun startPlayback(request: PlaybackRequest) {
         recordCurrentDetailHistory()
         releasePlayerSession()
-        autoPlayMovieId = null
+        autoPlayMediaType = null
+        autoPlayMediaId = null
 
         val url = extractEpisodeUrl(request.url)
         val validUrl = url.isNotBlank() && url.startsWith("http", ignoreCase = true)
@@ -1079,15 +1287,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _detailState.value
         val movieId = state.movieId ?: return
         if (movieId <= 0) return
-        val detail = state.detail
-        val title = (detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
+        val isTv = state.mediaType == MediaType.TV
+        val title = (if (isTv) state.tvDetail?.name else state.detail?.title)
+            ?: state.movieTitle
+        val posterPath = if (isTv) state.tvDetail?.posterPath else state.detail?.posterPath
+        val year = if (isTv) {
+            state.tvDetail?.releaseYear ?: state.movieYear
+        } else {
+            state.detail?.releaseYear ?: state.movieYear
+        }
+        val voteAverage = if (isTv) {
+            state.tvDetail?.voteAverage ?: 0.0
+        } else {
+            state.detail?.voteAverage ?: 0.0
+        }
+
         val item = WatchHistoryItem(
-            mediaType = MediaType.MOVIE,
+            mediaType = state.mediaType,
             movieId = movieId,
-            title = title,
-            posterPath = detail?.posterPath,
-            year = detail?.releaseYear ?: state.movieYear,
-            voteAverage = detail?.voteAverage ?: 0.0,
+            title = title.trim().ifBlank { "未命名影片" },
+            posterPath = posterPath,
+            year = year,
+            voteAverage = voteAverage,
             watchedAt = System.currentTimeMillis()
         )
         recordHistory(item)
@@ -1170,6 +1391,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun TmdbMovieDetail.isReleasedNow(): Boolean {
         val raw = releaseDate.trim()
+        if (raw.length < 10) return false
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(raw)
+        }.getOrNull() ?: return false
+        return !parsed.after(Date())
+    }
+
+    private fun TmdbTvDetail.isReleasedNow(): Boolean {
+        val raw = firstAirDate.trim()
         if (raw.length < 10) return false
         val parsed = runCatching {
             SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(raw)
