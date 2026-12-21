@@ -159,7 +159,6 @@ class TmdbApi(
         )
     }
 
-    /** 单季剧集信息 */
     suspend fun tvSeasonDetail(tvId: Int, seasonNumber: Int): TmdbSeasonDetail {
         return execute(
             request("tv/$tvId/season/$seasonNumber", emptyMap()),
