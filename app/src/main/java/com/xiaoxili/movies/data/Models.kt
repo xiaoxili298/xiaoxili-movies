@@ -36,7 +36,6 @@ data class TmdbMovieSummary(
     val releaseYear: Int?
         get() = releaseDate.take(4).toIntOrNull()
 
-    /** 没有上映日期、或日期晚于今天，都视为未上映，首页/筛选层必须过滤。 */
     val isReleased: Boolean
         get() {
             val date = releaseDate.trim()
@@ -72,6 +71,47 @@ data class TmdbTvSummary(
             val parsed = parseIsoDate(date) ?: return false
             return !parsed.after(Date())
         }
+}
+
+@Serializable
+data class TmdbTvDetail(
+    @SerialName("id") val id: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("original_name") val originalName: String = "",
+    @SerialName("overview") val overview: String = "",
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String = "",
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    @SerialName("vote_count") val voteCount: Int = 0,
+    @SerialName("genres") val genres: List<TmdbGenre> = emptyList(),
+    @SerialName("number_of_seasons") val numberOfSeasons: Int = 0,
+    @SerialName("number_of_episodes") val numberOfEpisodes: Int = 0,
+    @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
+    @SerialName("created_by") val createdBy: List<TmdbCrewMember> = emptyList(),
+    @SerialName("credits") val credits: TmdbCreditsResponse? = null,
+    @SerialName("recommendations") val recommendations: TmdbPagedResponse<TmdbTvSummary>? = null
+) {
+    val releaseYear: Int?
+        get() = firstAirDate.take(4).toIntOrNull()
+
+    val seasonEpisodeText: String
+        get() = buildList {
+            if (numberOfSeasons > 0) add("${numberOfSeasons}季")
+            if (numberOfEpisodes > 0) add("${numberOfEpisodes}集")
+        }.joinToString(" · ")
+
+    val runtimeText: String
+        get() {
+            val minutes = episodeRunTime.firstOrNull { it > 0 } ?: return ""
+            val hour = minutes / 60
+            val min = minutes % 60
+            val duration = if (hour > 0) "${hour}小时${min}分" else "${min}分钟"
+            return "单集$duration"
+        }
+
+    val genreNames: String
+        get() = genres.joinToString(" / ") { it.name }
 }
 
 @Serializable
@@ -295,10 +335,6 @@ data class PlaySource(
         get() = episodes.any { it.url.startsWith("http://") || it.url.startsWith("https://") }
 }
 
-/**
- * 苹果CMS：vod_play_from 用 "$$$" 分隔线路名，
- * vod_play_url 用 "$$$" 分隔线路，线路内用 "#" 分隔剧集，剧集用 "名称$地址" 组合。
- */
 fun CmsVodDetail.toPlaySources(): List<PlaySource> {
     val froms = vodPlayFrom.split("$$$").map { it.trim() }
     val urlGroups = vodPlayUrl.split("$$$")
