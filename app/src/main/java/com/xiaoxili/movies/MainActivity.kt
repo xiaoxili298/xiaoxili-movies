@@ -18,12 +18,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.xiaoxili.movies.ui.DetailScreen
 import com.xiaoxili.movies.ui.HomeScreen
+import com.xiaoxili.movies.ui.PlayerScreen
 import com.xiaoxili.movies.ui.SettingsScreen
 import com.xiaoxili.movies.ui.XiaoxiliTheme
 
 enum class AppScreen {
     HOME,
     DETAIL,
+    PLAYER,
     SETTINGS
 }
 
@@ -41,35 +43,36 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    override fun onStop() {
-        super.onStop()
-        // 内嵌播放器随详情页离开组合时释放。
-    }
 }
 
 @Composable
 private fun AppRoot(viewModel: MainViewModel) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+    var detailFromPlayer by rememberSaveable { mutableStateOf(false) }
 
     val handleDetailBack: () -> Unit = {
-        viewModel.clearPlayback()
-        if (!viewModel.backToPreviousDetail()) {
-            screen = AppScreen.HOME
+        if (detailFromPlayer) {
+            if (viewModel.backToPreviousDetail()) {
+                detailFromPlayer = false
+                screen = AppScreen.PLAYER
+            } else {
+                detailFromPlayer = false
+                viewModel.clearPlayback()
+                screen = AppScreen.HOME
+            }
+        } else {
+            viewModel.clearPlayback()
+            if (!viewModel.backToPreviousDetail()) {
+                screen = AppScreen.HOME
+            }
         }
     }
 
-    BackHandler(enabled = screen != AppScreen.HOME) {
+    BackHandler(enabled = screen != AppScreen.HOME && screen != AppScreen.PLAYER) {
         when (screen) {
-            AppScreen.DETAIL -> {
-                handleDetailBack()
-            }
-
-            AppScreen.SETTINGS -> {
-                screen = AppScreen.HOME
-            }
-
-            AppScreen.HOME -> Unit
+            AppScreen.DETAIL -> handleDetailBack()
+            AppScreen.SETTINGS -> screen = AppScreen.HOME
+            else -> Unit
         }
     }
 
@@ -84,6 +87,7 @@ private fun AppRoot(viewModel: MainViewModel) {
                 HomeScreen(
                     viewModel = viewModel,
                     onMovieClick = { movie ->
+                        detailFromPlayer = false
                         viewModel.openMovie(movie)
                         screen = AppScreen.DETAIL
                     },
@@ -97,7 +101,28 @@ private fun AppRoot(viewModel: MainViewModel) {
         AppScreen.DETAIL -> {
             DetailScreen(
                 viewModel = viewModel,
-                onBack = handleDetailBack
+                onBack = handleDetailBack,
+                onPlay = {
+                    viewModel.clearPlayback()
+                    viewModel.requestAutoPlayForCurrentMovie()
+                    detailFromPlayer = false
+                    screen = AppScreen.PLAYER
+                }
+            )
+        }
+
+        AppScreen.PLAYER -> {
+            PlayerScreen(
+                viewModel = viewModel,
+                onBack = {
+                    viewModel.clearPlayback()
+                    detailFromPlayer = false
+                    screen = AppScreen.DETAIL
+                },
+                onOpenSimilarDetail = {
+                    detailFromPlayer = true
+                    screen = AppScreen.DETAIL
+                }
             )
         }
 
