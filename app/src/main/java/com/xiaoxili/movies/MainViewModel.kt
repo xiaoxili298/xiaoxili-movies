@@ -23,6 +23,8 @@ import com.xiaoxili.movies.data.TmdbFilter
 import com.xiaoxili.movies.data.TmdbMovieDetail
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.TmdbPagedResponse
+import com.xiaoxili.movies.data.TmdbTvSummary
+import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,13 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /* ---------------------------- 页面状态模型 ---------------------------- */
+
+enum class HomeSection(val label: String) {
+    MOVIE("电影"),
+    TV("电视剧"),
+    FAVORITES("收藏"),
+    HISTORY("历史")
+}
 
 enum class HomeTab(val label: String) {
     POPULAR("热门"),
@@ -71,6 +80,18 @@ data class HomeUiState(
     val hasFilter: Boolean
         get() = filter.genreId != null || filter.year != null || filter.region != null
 }
+
+data class TvHomeUiState(
+    val tab: HomeTab = HomeTab.POPULAR,
+    val filter: MovieFilter = MovieFilter(),
+    val shows: List<TmdbTvSummary> = emptyList(),
+    val page: Int = 1,
+    val totalPages: Int = 1,
+    val endReached: Boolean = false,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: String? = null
+)
 
 data class CmsSourceRef(
     val matchIndex: Int,
@@ -164,8 +185,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tmdbApi = TmdbApi(config)
     private val cmsApi = CmsApi(config)
 
+    private val _homeSection = MutableStateFlow(HomeSection.MOVIE)
+    val homeSection: StateFlow<HomeSection> = _homeSection.asStateFlow()
+
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _tvState = MutableStateFlow(TvHomeUiState())
+    val tvState: StateFlow<TvHomeUiState> = _tvState.asStateFlow()
+
+    private val _history = MutableStateFlow<List<WatchHistoryItem>>(emptyList())
+    val history: StateFlow<List<WatchHistoryItem>> = _history.asStateFlow()
 
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
@@ -179,6 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoPlayMovieId: Int? = null
 
     private var homeJob: Job? = null
+    private var tvJob: Job? = null
     private var detailJob: Job? = null
     private var cmsJob: Job? = null
     private var creditsJob: Job? = null
@@ -222,6 +253,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         GenreOption("西部", 37)
     )
 
+    val tvGenreOptions: List<GenreOption> = listOf(
+        GenreOption("全部", null),
+        GenreOption("动作冒险", 10759),
+        GenreOption("动画", 16),
+        GenreOption("喜剧", 35),
+        GenreOption("犯罪", 80),
+        GenreOption("纪录", 99),
+        GenreOption("剧情", 18),
+        GenreOption("家庭", 10751),
+        GenreOption("儿童", 10762),
+        GenreOption("悬疑", 9648),
+        GenreOption("新闻", 10763),
+        GenreOption("真人秀", 10764),
+        GenreOption("科幻奇幻", 10765),
+        GenreOption("肥皂剧", 10766),
+        GenreOption("脱口秀", 10767),
+        GenreOption("战争政治", 10768),
+        GenreOption("西部", 37)
+    )
+
     val yearOptions: List<Int> = (Calendar.getInstance().get(Calendar.YEAR) downTo 1950).toList()
 
     val regionOptions: List<RegionOption> = listOf(
@@ -240,6 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        _history.value = config.watchHistory
         refreshHome()
     }
 
@@ -248,7 +300,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         releasePlayerSession()
     }
 
-    /* ------------------------------ 首页 ------------------------------ */
+    /* ------------------------------ 一级导航 ------------------------------ */
+
+    fun selectHomeSection(section: HomeSection) {
+        if (_homeSection.value == section) return
+        _homeSection.value = section
+
+        when (section) {
+            HomeSection.HISTORY -> {
+                _history.value = config.watchHistory
+            }
+
+            HomeSection.TV -> {
+                val tv = _tvState.value
+                if (tv.shows.isEmpty() && !tv.isLoading && tv.error == null) {
+                    loadTv(reset = true)
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
+    /* ------------------------------ 电影首页 ------------------------------ */
 
     fun selectTab(tab: HomeTab) {
         if (_homeState.value.tab == tab) return
@@ -337,7 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val response = fetchHomePage(snapshot.tab, snapshot.filter, nextPage)
                 val pageItems = response.results
                     .asSequence()
-                    .filter { it.id > 0 && it.isReleased && !it.adult && !it.video }
+                    .filter { it.isHomeEligible() }
                     .distinctBy { it.id }
                     .toList()
 
@@ -348,7 +422,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     movies = merged,
                     page = response.page.coerceAtLeast(nextPage),
                     totalPages = response.totalPages.coerceAtLeast(1),
-                    endReached = response.page >= response.totalPages || pageItems.isEmpty(),
+                    endReached = response.page >= response.totalPages || response.results.isEmpty(),
                     isLoading = false,
                     isLoadingMore = false,
                     error = null
@@ -393,6 +467,153 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbApi.discoverMovies(filter.toTmdbFilter("vote_average.desc", minVoteCount = 200), page)
                 } else {
                     tmdbApi.topRatedMovies(page)
+                }
+            }
+        }
+    }
+
+    /* ------------------------------ 电视剧首页 ------------------------------ */
+
+    fun selectTvTab(tab: HomeTab) {
+        if (_tvState.value.tab == tab) return
+        _tvState.value = _tvState.value.copy(
+            tab = tab,
+            shows = emptyList(),
+            page = 1,
+            totalPages = 1,
+            endReached = false,
+            error = null
+        )
+        loadTv(reset = true)
+    }
+
+    fun setTvGenre(genreId: Int?) {
+        if (_tvState.value.filter.genreId == genreId) return
+        _tvState.value = _tvState.value.copy(
+            filter = _tvState.value.filter.copy(genreId = genreId)
+        )
+        refreshTvAfterFilterChange()
+    }
+
+    fun setTvYear(year: Int?) {
+        if (_tvState.value.filter.year == year) return
+        _tvState.value = _tvState.value.copy(
+            filter = _tvState.value.filter.copy(year = year)
+        )
+        refreshTvAfterFilterChange()
+    }
+
+    fun setTvRegion(regionCode: String?) {
+        if (_tvState.value.filter.region == regionCode) return
+        _tvState.value = _tvState.value.copy(
+            filter = _tvState.value.filter.copy(region = regionCode)
+        )
+        refreshTvAfterFilterChange()
+    }
+
+    fun resetTvFilter() {
+        val current = _tvState.value.filter
+        if (!current.hasAny()) return
+        _tvState.value = _tvState.value.copy(filter = MovieFilter())
+        refreshTvAfterFilterChange()
+    }
+
+    fun refreshTv() {
+        loadTv(reset = true)
+    }
+
+    fun loadMoreTv() {
+        loadTv(reset = false)
+    }
+
+    private fun refreshTvAfterFilterChange() {
+        _tvState.value = _tvState.value.copy(
+            shows = emptyList(),
+            page = 1,
+            totalPages = 1,
+            endReached = false,
+            error = null
+        )
+        loadTv(reset = true)
+    }
+
+    private fun loadTv(reset: Boolean) {
+        val snapshot = _tvState.value
+        if (!reset && (snapshot.isLoading || snapshot.isLoadingMore || snapshot.endReached)) return
+
+        tvJob?.cancel()
+        tvJob = viewModelScope.launch {
+            val nextPage = if (reset) 1 else snapshot.page + 1
+            _tvState.value = _tvState.value.copy(
+                isLoading = reset,
+                isLoadingMore = !reset,
+                error = null
+            )
+
+            try {
+                if (!tmdbApi.isConfigured) {
+                    throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
+                }
+
+                val response = fetchTvPage(snapshot.tab, snapshot.filter, nextPage)
+                val pageItems = response.results
+                    .asSequence()
+                    .filter { it.isHomeEligible() }
+                    .distinctBy { it.id }
+                    .toList()
+
+                val base = if (reset) emptyList() else _tvState.value.shows
+                val merged = (base + pageItems).distinctBy { it.id }
+
+                _tvState.value = _tvState.value.copy(
+                    shows = merged,
+                    page = response.page.coerceAtLeast(nextPage),
+                    totalPages = response.totalPages.coerceAtLeast(1),
+                    endReached = response.page >= response.totalPages || response.results.isEmpty(),
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _tvState.value = _tvState.value.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchTvPage(
+        tab: HomeTab,
+        filter: MovieFilter,
+        page: Int
+    ): TmdbPagedResponse<TmdbTvSummary> {
+        val filtersActive = filter.hasAny()
+        return when (tab) {
+            HomeTab.POPULAR -> {
+                if (filtersActive) {
+                    tmdbApi.discoverTv(filter.toTmdbFilter("popularity.desc"), page)
+                } else {
+                    tmdbApi.popularTv(page)
+                }
+            }
+
+            HomeTab.NOW_PLAYING -> {
+                if (filtersActive) {
+                    tmdbApi.discoverTv(filter.toTmdbFilter("first_air_date.desc"), page)
+                } else {
+                    tmdbApi.onTheAirTv(page)
+                }
+            }
+
+            HomeTab.TOP_RATED -> {
+                if (filtersActive) {
+                    tmdbApi.discoverTv(filter.toTmdbFilter("vote_average.desc", minVoteCount = 200), page)
+                } else {
+                    tmdbApi.topRatedTv(page)
                 }
             }
         }
@@ -513,6 +734,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     movieYear = year,
                     isLoadingDetail = false,
                     detailError = null
+                )
+
+                recordHistory(
+                    WatchHistoryItem(
+                        movieId = movieId,
+                        title = title.ifBlank { "未命名影片" },
+                        posterPath = detail.posterPath,
+                        year = year,
+                        voteAverage = detail.voteAverage,
+                        watchedAt = System.currentTimeMillis()
+                    )
                 )
 
                 if (!detail.isReleasedNow()) {
@@ -796,6 +1028,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { session.player.release() }
     }
 
+    /* ------------------------------ 观看历史 ------------------------------ */
+
+    fun clearHistory() {
+        config.clearWatchHistory()
+        _history.value = emptyList()
+    }
+
+    private fun recordHistory(item: WatchHistoryItem) {
+        config.addWatchHistory(item)
+        _history.value = config.watchHistory
+    }
+
     /* ------------------------------ 页面滚动位置 ------------------------------ */
 
     fun saveHomeScrollPosition(
@@ -850,6 +1094,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sortBy = sortBy,
             minVoteCount = minVoteCount
         )
+
+    private fun TmdbMovieSummary.isHomeEligible(): Boolean =
+        id > 0 &&
+            isReleased &&
+            !adult &&
+            !video &&
+            voteCount >= 10 &&
+            voteAverage >= 5.5
+
+    private fun TmdbTvSummary.isHomeEligible(): Boolean =
+        id > 0 &&
+            isReleased &&
+            !adult &&
+            voteCount >= 5 &&
+            voteAverage >= 5.5
 
     private fun TmdbMovieDetail.isReleasedNow(): Boolean {
         val raw = releaseDate.trim()
