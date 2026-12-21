@@ -3,8 +3,10 @@ package com.xiaoxili.movies.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,17 +17,28 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,8 +54,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,12 +67,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,39 +88,458 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.xiaoxili.movies.CmsSourceRef
+import com.xiaoxili.movies.DetailUiState
+import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.PlaybackRequest
+import com.xiaoxili.movies.PlayerSession
+import com.xiaoxili.movies.data.TmdbMovieSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import okhttp3.OkHttpClient
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 private val PlayerAccent = Color(0xFFE8B66B)
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
+private val PLAYER_TRANSITION_HEIGHT = 20.dp
 
 @Composable
-fun PlayerPane(
-    request: PlaybackRequest,
+fun PlayerScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onOpenSimilarDetail: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.detailState.collectAsState()
+    val session by viewModel.playerSession.collectAsState()
+    var playerFullscreen by rememberSaveable { mutableStateOf(false) }
+    val activeSession = session?.takeIf { it.request.movieId == state.movieId }
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val window = activity?.window
+    val insetsController = remember(window) {
+        window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+    }
+
+    val originalOrientation = rememberSaveable {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val originalLightStatusBars = rememberSaveable {
+        insetsController?.isAppearanceLightStatusBars ?: false
+    }
+    val originalLightNavigationBars = rememberSaveable {
+        insetsController?.isAppearanceLightNavigationBars ?: false
+    }
+    val originalSystemBarsBehavior = rememberSaveable {
+        insetsController?.systemBarsBehavior ?: WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+    }
+    val originalStatusBarsVisible = rememberSaveable {
+        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        insets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
+    }
+    val originalNavigationBarsVisible = rememberSaveable {
+        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        insets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
+    }
+
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (activity?.isChangingConfigurations != true) {
+                activity?.requestedOrientation = originalOrientation
+                insetsController?.let { controller ->
+                    controller.systemBarsBehavior = originalSystemBarsBehavior
+                    if (originalStatusBarsVisible) {
+                        controller.show(WindowInsetsCompat.Type.statusBars())
+                    } else {
+                        controller.hide(WindowInsetsCompat.Type.statusBars())
+                    }
+                    if (originalNavigationBarsVisible) {
+                        controller.show(WindowInsetsCompat.Type.navigationBars())
+                    } else {
+                        controller.hide(WindowInsetsCompat.Type.navigationBars())
+                    }
+                    controller.isAppearanceLightStatusBars = originalLightStatusBars
+                    controller.isAppearanceLightNavigationBars = originalLightNavigationBars
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(activity, playerFullscreen) {
+        if (activity != null) {
+            activity.requestedOrientation = if (playerFullscreen) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+
+    LaunchedEffect(insetsController, playerFullscreen) {
+        val controller = insetsController ?: return@LaunchedEffect
+        if (playerFullscreen) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.isAppearanceLightNavigationBars = originalLightNavigationBars
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    BackHandler(enabled = playerFullscreen) {
+        playerFullscreen = false
+    }
+    BackHandler(enabled = !playerFullscreen) {
+        onBack()
+    }
+
+    LaunchedEffect(activeSession, playerFullscreen) {
+        if (activeSession == null && playerFullscreen) {
+            playerFullscreen = false
+        }
+    }
+
+    var cmsSearchRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    LaunchedEffect(state.movieId, state.cmsResult, state.isSearchingSources, state.cmsError) {
+        if (
+            !cmsSearchRequested &&
+            state.cmsResult == null &&
+            !state.isSearchingSources &&
+            state.cmsError == null
+        ) {
+            cmsSearchRequested = true
+            viewModel.retryCmsSearch()
+        }
+    }
+
+    var similarRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    LaunchedEffect(state.movieId, state.similarMovies, state.isLoadingSimilar, state.similarError) {
+        if (
+            !similarRequested &&
+            state.similarMovies.isEmpty() &&
+            !state.isLoadingSimilar &&
+            state.similarError == null
+        ) {
+            similarRequested = true
+            viewModel.retrySimilar()
+        }
+    }
+
+    LaunchedEffect(state.movieId, state.allSources, session) {
+        val movieId = state.movieId ?: return@LaunchedEffect
+        val hasMatchingSession = session?.request?.movieId == movieId
+        if (hasMatchingSession) {
+            viewModel.consumeAutoPlayFor(movieId)
+            return@LaunchedEffect
+        }
+
+        val sources = state.allSources
+        if (sources.isEmpty()) return@LaunchedEffect
+
+        val safeSelected = state.selectedSourceIndex.coerceIn(0, sources.lastIndex)
+        val sourceRef = sources.getOrNull(safeSelected)
+            ?.takeIf { it.source.episodes.isNotEmpty() }
+            ?: sources.firstOrNull { it.source.episodes.isNotEmpty() }
+            ?: return@LaunchedEffect
+
+        if (!viewModel.consumeAutoPlayFor(movieId)) return@LaunchedEffect
+
+        val sourceIndex = sources.indexOf(sourceRef).coerceAtLeast(0)
+        val episodes = sourceRef.source.episodes
+        val episodeIndex = state.selectedEpisodeIndex.coerceIn(0, episodes.lastIndex)
+        viewModel.playEpisode(sourceIndex, episodeIndex)
+    }
+
+    val density = LocalDensity.current
+    val liveStatusBarInset = with(density) {
+        WindowInsets.statusBars.getTop(this).toDp()
+    }
+    var playerStatusBarInset by remember { mutableStateOf(liveStatusBarInset) }
+    SideEffect {
+        if (
+            !playerFullscreen &&
+            liveStatusBarInset > 0.dp &&
+            liveStatusBarInset != playerStatusBarInset
+        ) {
+            playerStatusBarInset = liveStatusBarInset
+        }
+    }
+
+    val handleClosePlayback: () -> Unit = {
+        viewModel.clearPlayback()
+        if (playerFullscreen) {
+            playerFullscreen = false
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        val liveVideoHeight = minOf(maxWidth, maxHeight) * 9f / 16f
+        var embeddedVideoHeight by remember { mutableStateOf(liveVideoHeight) }
+        SideEffect {
+            if (!playerFullscreen && embeddedVideoHeight != liveVideoHeight) {
+                embeddedVideoHeight = liveVideoHeight
+            }
+        }
+
+        val videoRegionHeight = playerStatusBarInset + embeddedVideoHeight
+        val totalPlayerArea = videoRegionHeight + PLAYER_TRANSITION_HEIGHT
+        val pageBackground = MaterialTheme.colorScheme.background
+        val transitionBrush = remember(pageBackground) {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.55f),
+                0.65f to pageBackground.copy(alpha = 0.88f),
+                1f to pageBackground
+            )
+        }
+        val playerListState = remember(state.movieId) { LazyListState() }
+
+        if (!playerFullscreen) {
+            LazyColumn(
+                state = playerListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = totalPlayerArea)
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item(key = "source-header") {
+                    PaddedSection {
+                        SourceSectionHeader(
+                            state = state,
+                            onSearch = viewModel::retryCmsSearch
+                        )
+                    }
+                }
+
+                when {
+                    state.isSearchingSources -> {
+                        item(key = "cms-loading") {
+                            PaddedSection {
+                                LoadingCard("正在聚合搜索采集站…")
+                            }
+                        }
+                    }
+
+                    state.cmsError != null -> {
+                        val cmsError = state.cmsError.orEmpty()
+                        val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
+                        item(key = "cms-error") {
+                            PaddedSection {
+                                if (isConfigHint) {
+                                    SoftNoticeCard(
+                                        title = "尚未配置采集站",
+                                        message = cmsError,
+                                        actionLabel = "重新搜索",
+                                        onAction = viewModel::retryCmsSearch
+                                    )
+                                } else {
+                                    ErrorCard(
+                                        message = cmsError,
+                                        actionLabel = "重新搜索",
+                                        onAction = viewModel::retryCmsSearch
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    state.cmsResult == null -> {
+                        item(key = "cms-idle") {
+                            PaddedSection {
+                                InfoCard(
+                                    title = "按片名 + 年份搜索片源",
+                                    message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
+                                    tone = InfoTone.Neutral
+                                )
+                            }
+                        }
+                    }
+
+                    state.matches.isEmpty() -> {
+                        item(key = "cms-empty") {
+                            PaddedSection {
+                                InfoCard(
+                                    title = "没有找到可用线路",
+                                    message = buildString {
+                                        append("采集站未匹配到「")
+                                        append(state.movieTitle)
+                                        state.movieYear?.let { append(" ($it)") }
+                                        append("」的片源。可能是年份不一致或站点暂未收录。")
+                                    },
+                                    tone = InfoTone.Neutral
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        item(key = "source-card") {
+                            PaddedSection {
+                                SourceCard(
+                                    state = state,
+                                    onSelect = viewModel::selectSource,
+                                    onEpisodeClick = { sourceIndex, episodeIndex ->
+                                        viewModel.playEpisode(sourceIndex, episodeIndex)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "similar-movies") {
+                    PaddedSection {
+                        SimilarSection(
+                            state = state,
+                            onRetry = viewModel::retrySimilar,
+                            onMovieClick = { movie ->
+                                val sourceMovieId = state.movieId
+                                if (sourceMovieId != null) {
+                                    viewModel.pausePlaybackForNavigation()
+                                    if (playerFullscreen) {
+                                        playerFullscreen = false
+                                    }
+                                    viewModel.openSimilarMovie(
+                                        sourceMovieId = sourceMovieId,
+                                        movie = movie,
+                                        scrollIndex = state.detailScrollIndex,
+                                        scrollOffset = state.detailScrollOffset
+                                    )
+                                    onOpenSimilarDetail()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = videoRegionHeight)
+                    .fillMaxWidth()
+                    .height(PLAYER_TRANSITION_HEIGHT)
+                    .background(transitionBrush)
+            )
+
+            if (activeSession == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(videoRegionHeight)
+                        .background(Color.Black)
+                        .padding(top = playerStatusBarInset),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (
+                            state.isSearchingSources ||
+                            (state.cmsResult == null && state.cmsError == null)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "正在准备片源…",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else if (state.cmsError != null) {
+                            Text(
+                                text = "片源搜索失败",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "请在下方重试或选择线路",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            Text(
+                                text = "在下方选择线路与剧集开始播放",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeSession != null) {
+            Box(
+                modifier = if (playerFullscreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(videoRegionHeight)
+                }
+            ) {
+                PlayerPane(
+                    viewModel = viewModel,
+                    session = activeSession,
+                    isFullscreen = playerFullscreen,
+                    topInset = if (playerFullscreen) 0.dp else playerStatusBarInset,
+                    onToggleFullscreen = {
+                        playerFullscreen = !playerFullscreen
+                    },
+                    onClose = handleClosePlayback,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+/* ------------------------------ 播放器 ------------------------------ */
+
+@Composable
+private fun PlayerPane(
+    viewModel: MainViewModel,
+    session: PlayerSession,
     isFullscreen: Boolean,
     topInset: Dp,
     onToggleFullscreen: () -> Unit,
@@ -110,14 +547,14 @@ fun PlayerPane(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val request = session.request
+    val playUrl = session.playUrl
+    val exoPlayer = session.player
 
-    val playUrl = remember(request.url) { extractEpisodeUrl(request.url) }
-    var retryKey by remember(playUrl) { mutableIntStateOf(0) }
-    var errorMessage by remember(playUrl) { mutableStateOf<String?>(null) }
-
-    var videoWidth by remember(playUrl) { mutableIntStateOf(0) }
-    var videoHeight by remember(playUrl) { mutableIntStateOf(0) }
-    var bitrateBps by remember(playUrl) { mutableLongStateOf(-1L) }
+    var errorMessage by remember(exoPlayer) { mutableStateOf<String?>(null) }
+    var videoWidth by remember(exoPlayer) { mutableIntStateOf(0) }
+    var videoHeight by remember(exoPlayer) { mutableIntStateOf(0) }
+    var bitrateBps by remember(exoPlayer) { mutableLongStateOf(-1L) }
     var infoExpanded by remember { mutableStateOf(false) }
 
     val invalidUrl = playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)
@@ -141,50 +578,21 @@ fun PlayerPane(
         return
     }
 
-    // 信息面板显示时返回键先关闭面板；全屏返回由播放页统一处理。
     BackHandler(enabled = infoExpanded) {
         infoExpanded = false
     }
 
-    /* ------------------------------ 播放器 ------------------------------ */
-
-    val dataSourceFactory = remember {
-        OkHttpDataSource.Factory(
-            OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build()
-        ).setUserAgent(
-            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
-        )
+    var isPlaying by remember(exoPlayer) { mutableStateOf(exoPlayer.isPlaying) }
+    var playbackState by remember(exoPlayer) { mutableIntStateOf(exoPlayer.playbackState) }
+    var durationMs by remember(exoPlayer) {
+        mutableLongStateOf(exoPlayer.duration.coerceAtLeast(0L))
     }
-
-    val exoPlayer = remember(playUrl, retryKey) {
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                setMediaItem(buildMediaItem(playUrl))
-                prepare()
-                playWhenReady = true
-                setHandleAudioBecomingNoisy(true)
-            }
+    var positionMs by remember(exoPlayer) {
+        mutableLongStateOf(exoPlayer.currentPosition.coerceAtLeast(0L))
     }
-
-    DisposableEffect(exoPlayer) {
-        onDispose {
-            exoPlayer.release()
-        }
+    var bufferedPositionMs by remember(exoPlayer) {
+        mutableLongStateOf(exoPlayer.bufferedPosition.coerceAtLeast(0L))
     }
-
-    var isPlaying by remember(exoPlayer) { mutableStateOf(false) }
-    var playbackState by remember(exoPlayer) { mutableIntStateOf(Player.STATE_IDLE) }
-    var durationMs by remember(exoPlayer) { mutableLongStateOf(0L) }
-    var positionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
-    var bufferedPositionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
     var seekPositionMs by remember(exoPlayer) { mutableStateOf<Long?>(null) }
     var controlsVisible by remember(exoPlayer) { mutableStateOf(true) }
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
@@ -355,7 +763,13 @@ fun PlayerPane(
         controlsTick++
     }
 
-    /* ------------------------------ 播放器界面 ------------------------------ */
+    val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            playerViewRef[0]?.player = null
+            playerViewRef[0] = null
+        }
+    }
 
     Box(
         modifier = modifier
@@ -366,14 +780,14 @@ fun PlayerPane(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
-                    setPlayer(exoPlayer)
                     setUseController(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
                     setKeepContentOnPlayerReset(true)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setBackgroundColor(android.graphics.Color.BLACK)
-                }
+                    setPlayer(exoPlayer)
+                }.also { playerViewRef[0] = it }
             },
             update = { view ->
                 if (view.player !== exoPlayer) {
@@ -613,7 +1027,7 @@ fun PlayerPane(
                                     bitrateBps = -1L
                                     videoWidth = 0
                                     videoHeight = 0
-                                    retryKey += 1
+                                    viewModel.retryPlayback()
                                 }
                             ) {
                                 Icon(
@@ -1024,6 +1438,427 @@ private fun InfoRow(label: String, value: String, maxLines: Int = 1) {
     }
 }
 
+/* ------------------------------ 片源区域 ------------------------------ */
+
+@Composable
+private fun SourceCard(
+    state: DetailUiState,
+    onSelect: (Int) -> Unit,
+    onEpisodeClick: (Int, Int) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            SourceSelector(state = state, onSelect = onSelect)
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            EpisodeSelector(state = state, onEpisodeClick = onEpisodeClick)
+        }
+    }
+}
+
+@Composable
+private fun SourceSectionHeader(
+    state: DetailUiState,
+    onSearch: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("片源线路")
+            Spacer(modifier = Modifier.width(4.dp))
+            if (state.isSearchingSources) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                IconButton(
+                    onClick = onSearch,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "搜索片源",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (state.matches.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "命中 ${state.matches.size} 个条目 · 共 ${state.allSources.size} 条线路",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourceSelector(
+    state: DetailUiState,
+    onSelect: (Int) -> Unit
+) {
+    val sources: List<CmsSourceRef> = state.allSources
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "选择线路",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sources.forEachIndexed { index, _ ->
+                SourceLineButton(
+                    label = "线路 ${index + 1}",
+                    isSelected = state.selectedSourceIndex == index,
+                    onClick = { onSelect(index) }
+                )
+            }
+        }
+
+        state.selectedSourceRef?.let { ref ->
+            Spacer(modifier = Modifier.height(10.dp))
+            SelectedSourceInfo(ref = ref)
+        }
+    }
+}
+
+@Composable
+private fun SelectedSourceInfo(ref: CmsSourceRef) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = "${ref.source.name} · ${ref.match.siteHost}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "${ref.source.episodeCount} 集 · ${ref.match.vodRemarks.ifBlank { "更新中" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceLineButton(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .height(40.dp)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeSelector(
+    state: DetailUiState,
+    onEpisodeClick: (Int, Int) -> Unit
+) {
+    val selectedSourceIndex = state.selectedSourceIndex
+    val ref = state.selectedSourceRef
+    val episodes = ref?.source?.episodes.orEmpty()
+    val hasEpisodes = episodes.isNotEmpty()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "剧集",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = if (hasEpisodes) "共 ${episodes.size} 集" else "暂无剧集",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (hasEpisodes) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "点击剧集直接播放",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (hasEpisodes) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                episodes.chunked(4).forEachIndexed { rowIndex, rowEpisodes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowEpisodes.forEachIndexed { columnIndex, episode ->
+                            val episodeIndex = rowIndex * 4 + columnIndex
+                            EpisodeButton(
+                                label = episode.name.ifBlank { "第${episodeIndex + 1}集" },
+                                isSelected = state.selectedEpisodeIndex == episodeIndex,
+                                onClick = { onEpisodeClick(selectedSourceIndex, episodeIndex) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(4 - rowEpisodes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (ref != null && hasEpisodes) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val episode = episodes.getOrNull(state.selectedEpisodeIndex) ?: episodes.first()
+            Button(
+                onClick = { onEpisodeClick(selectedSourceIndex, state.selectedEpisodeIndex) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("播放 ${episode.name.ifBlank { "第${state.selectedEpisodeIndex + 1}集" }}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeButton(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.semantics { this.selected = isSelected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/* ------------------------------ 相似电影 ------------------------------ */
+
+@Composable
+private fun SimilarSection(
+    state: DetailUiState,
+    onRetry: () -> Unit,
+    onMovieClick: (TmdbMovieSummary) -> Unit
+) {
+    val movies = remember(state.similarMovies, state.movieId) {
+        state.similarMovies.filter { movie ->
+            movie.id != state.movieId && movie.id > 0 && movie.isReleased
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionTitle("相似电影")
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when {
+            state.isLoadingSimilar && movies.isEmpty() -> {
+                SectionLoading("正在加载相似电影…")
+            }
+
+            state.similarError != null && movies.isEmpty() -> {
+                SectionError(
+                    message = "相似电影加载失败：${state.similarError.orEmpty()}",
+                    onRetry = onRetry
+                )
+            }
+
+            movies.isEmpty() -> {
+                Text(
+                    text = "暂无相似电影",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    movies.forEachIndexed { index, movie ->
+                        item(key = "similar-$index-${movie.id}") {
+                            SimilarMovieCard(
+                                movie = movie,
+                                onClick = { onMovieClick(movie) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimilarMovieCard(
+    movie: TmdbMovieSummary,
+    onClick: () -> Unit
+) {
+    val extraColors = LocalCinemaColors.current
+
+    Column(
+        modifier = Modifier
+            .width(112.dp)
+            .clickable(onClick = onClick)
+    ) {
+        RemoteImage(
+            path = movie.posterPath,
+            baseUrl = POSTER_BASE,
+            contentDescription = movie.title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(9f / 16f)
+                .clip(RoundedCornerShape(10.dp)),
+            placeholderIcon = androidx.compose.material.icons.Icons.Outlined.Movie,
+            iconSize = 28.dp
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = movie.title.ifBlank { movie.originalTitle }.ifBlank { "未命名影片" },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = extraColors.rating
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Text(
+                text = if (movie.voteAverage > 0.0) {
+                    String.format(Locale.US, "%.1f", movie.voteAverage)
+                } else {
+                    "暂无评分"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 /* ------------------------------ 解析与工具 ------------------------------ */
 
 private data class VideoInfo(
@@ -1031,44 +1866,6 @@ private data class VideoInfo(
     val height: Int,
     val bitrate: Long
 )
-
-private fun extractEpisodeUrl(raw: String): String {
-    var text = raw.trim()
-    if (text.isEmpty()) return ""
-
-    if (text.contains("$$$")) {
-        val groups = text.split("$$$")
-        text = groups.firstOrNull { it.contains("http", ignoreCase = true) } ?: groups.first()
-    }
-
-    if (text.contains("#")) {
-        val items = text.split("#")
-        text = items.firstOrNull {
-            it.contains("http://", ignoreCase = true) || it.contains("https://", ignoreCase = true)
-        } ?: items.first()
-    }
-
-    val dollarIndex = text.indexOf('$')
-    if (dollarIndex >= 0) {
-        val candidate = text.substring(dollarIndex + 1).trim()
-        if (candidate.startsWith("http", ignoreCase = true)) {
-            text = candidate
-        }
-    }
-
-    return text.trim()
-}
-
-private fun buildMediaItem(url: String): MediaItem {
-    val lower = url.lowercase(Locale.US)
-    val builder = MediaItem.Builder().setUri(url)
-    when {
-        lower.contains(".m3u8") -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        lower.contains(".mpd") -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
-        lower.contains(".mp4") -> builder.setMimeType(MimeTypes.VIDEO_MP4)
-    }
-    return builder.build()
-}
 
 private fun extractVideoInfo(player: Player): VideoInfo {
     var width = 0
@@ -1128,7 +1925,7 @@ private fun formatTime(ms: Long): String {
     }
 }
 
-internal fun Context.findActivity(): Activity? {
+private fun Context.findActivity(): Activity? {
     var current: Context? = this
     while (current is ContextWrapper) {
         if (current is Activity) return current
