@@ -91,6 +91,11 @@ private fun AppRoot(viewModel: MainViewModel) {
                         viewModel.openMovie(movie)
                         screen = AppScreen.DETAIL
                     },
+                    onTvClick = { tv ->
+                        detailFromPlayer = false
+                        viewModel.openTv(tv)
+                        screen = AppScreen.DETAIL
+                    },
                     onOpenSettings = {
                         screen = AppScreen.SETTINGS
                     }
