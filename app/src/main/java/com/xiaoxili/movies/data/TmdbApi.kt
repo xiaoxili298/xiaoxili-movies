@@ -23,10 +23,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/**
- * TMDB 数据源：电影/电视剧列表与筛选，不掺采集站推荐内容。
- * 鉴权同时兼容 v3 API Key（query 参数）和 v4 Bearer Token（JWT）。
- */
 class TmdbApi(
     private val config: AppConfig,
     private val client: OkHttpClient = defaultClient()
@@ -52,9 +48,6 @@ class TmdbApi(
         return execute(request("movie/top_rated", params), TmdbPagedResponse.serializer(TmdbMovieSummary.serializer()))
     }
 
-    /**
-     * 电影分类筛选：类型 / 年份 / 地区，走 discover。
-     */
     suspend fun discoverMovies(filter: TmdbFilter, page: Int = 1): TmdbPagedResponse<TmdbMovieSummary> {
         val params = linkedMapOf(
             "page" to page.coerceAtLeast(1).toString(),
@@ -92,9 +85,6 @@ class TmdbApi(
         return execute(request("tv/top_rated", params), TmdbPagedResponse.serializer(TmdbTvSummary.serializer()))
     }
 
-    /**
-     * 电视剧分类筛选：类型 / 年份 / 地区，走 discover。
-     */
     suspend fun discoverTv(filter: TmdbFilter, page: Int = 1): TmdbPagedResponse<TmdbTvSummary> {
         val params = linkedMapOf(
             "page" to page.coerceAtLeast(1).toString(),
@@ -136,6 +126,18 @@ class TmdbApi(
         return execute(
             request("movie/$movieId/similar", params),
             TmdbPagedResponse.serializer(TmdbMovieSummary.serializer())
+        )
+    }
+
+    /* --------------------------- 电视剧详情接口 --------------------------- */
+
+    suspend fun tvDetail(tvId: Int): TmdbTvDetail {
+        val params = linkedMapOf(
+            "append_to_response" to "credits,recommendations"
+        )
+        return execute(
+            request("tv/$tvId", params),
+            TmdbTvDetail.serializer()
         )
     }
 
