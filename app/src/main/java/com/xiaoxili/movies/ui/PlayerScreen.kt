@@ -27,10 +27,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -74,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -102,6 +104,7 @@ import java.util.concurrent.TimeUnit
 private val PlayerAccent = Color(0xFFE8B66B)
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
+private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
 
 /**
  * 详情页顶部内嵌使用的播放器。
@@ -178,13 +181,10 @@ fun PlayerPane(
         insets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
     }
 
-    // 页面级副作用：播放期间保持屏幕常亮并适配深色系统栏；正常关闭播放器时完整恢复，
-    // 避免把播放器的方向、系统栏可见性和图标颜色带给详情页。
+    // 页面级副作用：播放期间保持屏幕常亮；正常关闭播放器时恢复进入前的方向、系统栏状态与图标颜色。
     // Activity 因配置变更重建时只清理常亮标记，方向和系统栏交给新 Activity 处理。
     DisposableEffect(activity) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        insetsController?.isAppearanceLightStatusBars = false
-        insetsController?.isAppearanceLightNavigationBars = false
 
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -221,22 +221,28 @@ fun PlayerPane(
         }
     }
 
+    // 全屏隐藏全部系统栏；内嵌隐藏状态栏但保留导航栏，状态栏高度由详情页黑色占位保留。
     LaunchedEffect(insetsController, isFullscreen) {
         val controller = insetsController ?: return@LaunchedEffect
         if (isFullscreen) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-            // 内嵌播放时也隐藏状态栏，退出全屏时只恢复导航栏。
-            controller.hide(WindowInsetsCompat.Type.statusBars())
+            controller.isAppearanceLightNavigationBars = originalLightNavigationBars
             controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.hide(WindowInsetsCompat.Type.statusBars())
         }
     }
 
-    // 全屏时系统返回键先退出全屏；内嵌时的返回由详情页处理。
-    BackHandler(enabled = isFullscreen) {
+    // 信息面板显示时返回键先关闭面板；全屏时返回键退出全屏。
+    BackHandler(enabled = infoExpanded) {
+        infoExpanded = false
+    }
+    BackHandler(enabled = !infoExpanded && isFullscreen) {
         onToggleFullscreen()
     }
 
@@ -284,7 +290,6 @@ fun PlayerPane(
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
 
     DisposableEffect(exoPlayer) {
-        // 必须在 listener 之前声明，监听器内部才能引用到它。
         fun applyVideoInfo(player: Player) {
             val info = extractVideoInfo(player)
             if (info.width > 0 && info.height > 0) {
@@ -330,7 +335,6 @@ fun PlayerPane(
         }
 
         exoPlayer.addListener(listener)
-        // prepare() 在 remember 中已经调用，补一次同步，避免漏掉监听器注册前的状态回调。
         isPlaying = exoPlayer.isPlaying
         playbackState = exoPlayer.playbackState
         if (exoPlayer.duration > 0L) {
@@ -354,7 +358,7 @@ fun PlayerPane(
         }
     }
 
-    // 控制层自动隐藏：播放中且未打开全屏信息面板时隐藏；暂停、缓冲或出错时保持。
+    // 控制层自动隐藏：播放中且未打开播放信息面板时隐藏；暂停、缓冲或出错时保持。
     LaunchedEffect(
         controlsVisible,
         isPlaying,
@@ -370,7 +374,7 @@ fun PlayerPane(
             isPlaying &&
             errorMessage == null &&
             seekPositionMs == null &&
-            !(isFullscreen && infoExpanded)
+            !infoExpanded
         ) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
@@ -404,6 +408,28 @@ fun PlayerPane(
         bufferedPositionMs.toFloat() / maxDurationMs.toFloat()
     } else {
         0f
+    }
+
+    val handleSeekPreview: (Float) -> Unit = { fraction ->
+        if (maxDurationMs > 0L) {
+            seekPositionMs = (fraction * maxDurationMs).toLong()
+                .coerceIn(0L, maxDurationMs)
+            controlsTick++
+        }
+    }
+    val handleSeekCommit: (Float) -> Unit = { fraction ->
+        if (maxDurationMs > 0L) {
+            val safeTarget = (fraction * maxDurationMs).toLong()
+                .coerceIn(0L, maxDurationMs)
+            exoPlayer.seekTo(safeTarget)
+            positionMs = safeTarget
+            seekPositionMs = null
+        }
+        controlsTick++
+    }
+    val handleSeekCancel: () -> Unit = {
+        seekPositionMs = null
+        controlsTick++
     }
 
     val seekBy: (Long) -> Unit = { deltaMs ->
@@ -460,6 +486,22 @@ fun PlayerPane(
             modifier = Modifier.fillMaxSize()
         )
 
+        // 非全屏底部渐隐暗角：衬托进度条，并与详情页过渡区域衔接。
+        if (!isFullscreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(EMBEDDED_PROGRESS_TOUCH_HEIGHT)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.55f)
+                        )
+                    )
+            )
+        }
+
         // 点击视频区域显示 / 隐藏控制层。
         Box(
             modifier = Modifier
@@ -475,7 +517,7 @@ fun PlayerPane(
                 }
         )
 
-        if (playbackState == Player.STATE_BUFFERING && errorMessage == null) {
+        if (!infoExpanded && playbackState == Player.STATE_BUFFERING && errorMessage == null) {
             CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 3.dp,
@@ -485,71 +527,160 @@ fun PlayerPane(
             )
         }
 
-        if (controlsVisible) {
-            PlayerTopBar(
-                title = request.movieTitle,
-                infoExpanded = infoExpanded,
-                isFullscreen = isFullscreen,
-                onBack = {
-                    if (isFullscreen) onToggleFullscreen() else onClose()
-                },
-                onToggleInfo = {
-                    infoExpanded = !infoExpanded
-                    controlsTick++
-                },
-                onToggleFullscreen = {
-                    onToggleFullscreen()
-                    controlsTick++
-                },
-                onInteraction = { controlsTick++ }
-            )
-
-            PlayerControlBar(
-                isPlaying = isPlaying,
-                isFullscreen = isFullscreen,
-                currentPositionMs = displayPositionMs,
-                durationMs = maxDurationMs,
-                progressFraction = progressFraction,
-                bufferedFraction = bufferedFraction,
-                onSeekPreview = { fraction ->
-                    if (maxDurationMs > 0L) {
-                        seekPositionMs = (fraction * maxDurationMs).toLong()
-                            .coerceIn(0L, maxDurationMs)
+        if (isFullscreen) {
+            if (controlsVisible && !infoExpanded) {
+                PlayerTopBar(
+                    title = request.movieTitle,
+                    infoExpanded = infoExpanded,
+                    isFullscreen = true,
+                    onBack = onToggleFullscreen,
+                    onToggleInfo = {
+                        infoExpanded = !infoExpanded
                         controlsTick++
+                    },
+                    onToggleFullscreen = {
+                        onToggleFullscreen()
+                        controlsTick++
+                    },
+                    onInteraction = { controlsTick++ }
+                )
+
+                PlayerControlBar(
+                    isPlaying = isPlaying,
+                    isFullscreen = true,
+                    currentPositionMs = displayPositionMs,
+                    durationMs = maxDurationMs,
+                    progressFraction = progressFraction,
+                    bufferedFraction = bufferedFraction,
+                    onSeekPreview = handleSeekPreview,
+                    onSeekCommit = handleSeekCommit,
+                    onSeekCancel = handleSeekCancel,
+                    onRewind = { seekBy(-SEEK_STEP_MS) },
+                    onPlayPause = togglePlay,
+                    onForward = { seekBy(SEEK_STEP_MS) },
+                    onInteraction = { controlsTick++ },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        } else {
+            if (controlsVisible && !infoExpanded) {
+                // 非全屏：仅保留播放按钮、右下角详情/全屏按钮与贴底进度条。
+                if (playbackState != Player.STATE_BUFFERING) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = togglePlay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) {
+                                Icons.Filled.Pause
+                            } else {
+                                Icons.Filled.PlayArrow
+                            },
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
-                },
-                onSeekCommit = { fraction ->
-                    if (maxDurationMs > 0L) {
-                        val safeTarget = (fraction * maxDurationMs).toLong()
-                            .coerceIn(0L, maxDurationMs)
-                        exoPlayer.seekTo(safeTarget)
-                        positionMs = safeTarget
-                        seekPositionMs = null
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 8.dp,
+                            bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 4.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                infoExpanded = !infoExpanded
+                                controlsVisible = true
+                                controlsTick++
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "播放信息",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    controlsTick++
-                },
-                onSeekCancel = {
-                    seekPositionMs = null
-                    controlsTick++
-                },
-                onRewind = { seekBy(-SEEK_STEP_MS) },
-                onPlayPause = togglePlay,
-                onForward = { seekBy(SEEK_STEP_MS) },
-                onInteraction = { controlsTick++ },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                onToggleFullscreen()
+                                controlsTick++
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Fullscreen,
+                            contentDescription = "全屏",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                PlayerProgressBar(
+                    progressFraction = progressFraction,
+                    bufferedFraction = bufferedFraction,
+                    enabled = maxDurationMs > 0L,
+                    onSeekPreview = handleSeekPreview,
+                    onSeekCommit = handleSeekCommit,
+                    onSeekCancel = handleSeekCancel,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                    touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT
+                )
+            }
         }
 
         if (infoExpanded) {
-            Dialog(onDismissRequest = { infoExpanded = false }) {
-                PlayerInfoPanel(
-                    request = request,
-                    resolutionText = resolutionText,
-                    qualityText = qualityText,
-                    bitrateText = bitrateText,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            PlayerInfoOverlay(
+                request = request,
+                resolutionText = resolutionText,
+                qualityText = qualityText,
+                bitrateText = bitrateText,
+                isFullscreen = isFullscreen,
+                onDismiss = {
+                    infoExpanded = false
+                    controlsTick++
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         val currentError = errorMessage
@@ -719,6 +850,25 @@ private fun PlayerControlBar(
                 ) { onInteraction() }
                 .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatTime(currentPositionMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = formatTime(durationMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+            }
+
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.align(Alignment.Center),
@@ -774,8 +924,6 @@ private fun PlayerControlBar(
         }
 
         PlayerProgressBar(
-            currentPositionMs = currentPositionMs,
-            durationMs = durationMs,
             progressFraction = progressFraction,
             bufferedFraction = bufferedFraction,
             enabled = durationMs > 0L,
@@ -789,26 +937,25 @@ private fun PlayerControlBar(
 
 @Composable
 private fun PlayerProgressBar(
-    currentPositionMs: Long,
-    durationMs: Long,
     progressFraction: Float,
     bufferedFraction: Float,
     enabled: Boolean,
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
     onSeekCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    touchHeight: Dp = 28.dp
 ) {
     val playedColor = Color.White
-    val bufferedColor = Color.White.copy(alpha = 0.55f)
-    val trackColor = Color.White.copy(alpha = 0.30f)
+    val bufferedColor = Color.White.copy(alpha = 0.30f)
+    val trackColor = Color.White.copy(alpha = 0.16f)
     val currentOnSeekPreview by rememberUpdatedState(onSeekPreview)
     val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
 
-    Box(
+    Canvas(
         modifier = modifier
-            .height(32.dp)
+            .height(touchHeight)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -842,102 +989,123 @@ private fun PlayerProgressBar(
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val lineHeight = 5.dp.toPx()
-            val lineTop = size.height - lineHeight - 4.dp.toPx()
-            val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
+        val lineHeight = 3.dp.toPx()
+        val lineTop = size.height - lineHeight
+        val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
 
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(0f, lineTop),
+            size = Size(size.width, lineHeight),
+            cornerRadius = radius
+        )
+
+        val buffered = bufferedFraction.coerceIn(0f, 1f)
+        if (buffered > 0f) {
             drawRoundRect(
-                color = trackColor,
+                color = bufferedColor,
                 topLeft = Offset(0f, lineTop),
-                size = Size(size.width, lineHeight),
+                size = Size(size.width * buffered, lineHeight),
                 cornerRadius = radius
             )
-
-            val buffered = bufferedFraction.coerceIn(0f, 1f)
-            if (buffered > 0f) {
-                drawRoundRect(
-                    color = bufferedColor,
-                    topLeft = Offset(0f, lineTop),
-                    size = Size(size.width * buffered, lineHeight),
-                    cornerRadius = radius
-                )
-            }
-
-            val played = progressFraction.coerceIn(0f, 1f)
-            if (played > 0f) {
-                drawRoundRect(
-                    color = playedColor,
-                    topLeft = Offset(0f, lineTop),
-                    size = Size(size.width * played, lineHeight),
-                    cornerRadius = radius
-                )
-            }
-
-            if (enabled) {
-                val thumbRadius = 6.dp.toPx()
-                val thumbX = (size.width * played).coerceIn(
-                    thumbRadius,
-                    (size.width - thumbRadius).coerceAtLeast(thumbRadius)
-                )
-                drawCircle(
-                    color = playedColor,
-                    radius = thumbRadius,
-                    center = Offset(thumbX, lineTop + lineHeight / 2f)
-                )
-            }
         }
 
-        // 时间文字与进度条叠放在同一区域，使时长贴近进度条。
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = formatTime(currentPositionMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = formatTime(durationMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall
+        val played = progressFraction.coerceIn(0f, 1f)
+        if (played > 0f) {
+            drawRoundRect(
+                color = playedColor,
+                topLeft = Offset(0f, lineTop),
+                size = Size(size.width * played, lineHeight),
+                cornerRadius = radius
             )
         }
     }
 }
 
 @Composable
-private fun PlayerInfoPanel(
+private fun PlayerInfoOverlay(
     request: PlaybackRequest,
     resolutionText: String,
     qualityText: String,
     bitrateText: String,
+    isFullscreen: Boolean,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF15171F),
-        contentColor = Color.White
+    val scrollState = rememberScrollState()
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .pointerInput(Unit) {
+                detectTapGestures { onDismiss() }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Surface(
+            modifier = (if (isFullscreen) {
+                Modifier.fillMaxWidth(0.78f)
+            } else {
+                Modifier.fillMaxSize()
+            })
+                .padding(if (isFullscreen) 16.dp else 8.dp)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
+                ) { },
+            shape = RoundedCornerShape(if (isFullscreen) 14.dp else 10.dp),
+            color = Color(0xFF15171F),
+            contentColor = Color.White
         ) {
-            InfoRow("分辨率", "$resolutionText · $qualityText")
-            InfoRow("码率", bitrateText)
-            InfoRow("线路", request.sourceName)
-            InfoRow("站点", request.siteHost)
-            InfoRow("剧集", request.episodeName)
-            InfoRow("地址", request.url, maxLines = 2)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isFullscreen) {
+                            Modifier
+                        } else {
+                            Modifier.verticalScroll(scrollState)
+                        }
+                    )
+                    .padding(
+                        horizontal = if (isFullscreen) 14.dp else 10.dp,
+                        vertical = if (isFullscreen) 10.dp else 8.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 6.dp else 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "播放信息",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PlayerAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭播放信息",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                InfoRow("分辨率", "$resolutionText · $qualityText")
+                InfoRow("码率", bitrateText)
+                InfoRow("线路", request.sourceName)
+                InfoRow("站点", request.siteHost)
+                InfoRow("剧集", request.episodeName)
+                InfoRow("地址", request.url, maxLines = 2)
+            }
         }
     }
 }
@@ -970,12 +1138,6 @@ private data class VideoInfo(
     val bitrate: Long
 )
 
-/**
- * 采集站剧集串常见形态：
- *  - "第1集$https://a.com/1.m3u8#第2集$https://a.com/2.m3u8"
- *  - 多线路组用 "$$$" 分隔
- * 这里只取第一条可播放的地址，保证传进来的脏串也能播。
- */
 private fun extractEpisodeUrl(raw: String): String {
     var text = raw.trim()
     if (text.isEmpty()) return ""
@@ -1029,7 +1191,6 @@ private fun extractVideoInfo(player: Player): VideoInfo {
                     width = format.width
                     height = format.height
                 }
-                // Media3 不同版本 bitrate 字段类型可能为 Int 或 Long，统一转 Long。
                 if (format.bitrate > 0) {
                     bitrate = format.bitrate.toLong()
                 }
