@@ -3,7 +3,6 @@ package com.xiaoxili.movies.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -59,7 +58,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,10 +75,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.ViewCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -106,11 +100,6 @@ private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
 
-/**
- * 详情页顶部内嵌使用的播放器。
- * 播放器自身不决定页面层级：由调用方通过 modifier 控制内嵌 16:9 区域或全屏覆盖，
- * 但内部 ExoPlayer 始终在同一个调用位置创建，横屏/退出全屏不会重建播放器。
- */
 @Composable
 fun PlayerPane(
     request: PlaybackRequest,
@@ -152,98 +141,9 @@ fun PlayerPane(
         return
     }
 
-    /* ------------------------ 全屏 / 系统栏 / 屏幕常亮 ------------------------ */
-
-    val activity = remember(context) { context.findActivity() }
-    val window = activity?.window
-    val insetsController = remember(window) {
-        window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-    }
-    // 这些状态用 rememberSaveable 保存，Activity 重建后仍能恢复进入播放器前的值。
-    val originalOrientation = rememberSaveable {
-        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    val originalLightStatusBars = rememberSaveable {
-        insetsController?.isAppearanceLightStatusBars ?: false
-    }
-    val originalLightNavigationBars = rememberSaveable {
-        insetsController?.isAppearanceLightNavigationBars ?: false
-    }
-    val originalSystemBarsBehavior = rememberSaveable {
-        insetsController?.systemBarsBehavior ?: WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-    }
-    val originalStatusBarsVisible = rememberSaveable {
-        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
-        insets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
-    }
-    val originalNavigationBarsVisible = rememberSaveable {
-        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
-        insets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
-    }
-
-    // 页面级副作用：播放期间保持屏幕常亮；正常关闭播放器时恢复进入前的方向、系统栏状态与图标颜色。
-    // Activity 因配置变更重建时只清理常亮标记，方向和系统栏交给新 Activity 处理。
-    DisposableEffect(activity) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (activity?.isChangingConfigurations != true) {
-                activity?.requestedOrientation = originalOrientation
-                insetsController?.let { controller ->
-                    controller.systemBarsBehavior = originalSystemBarsBehavior
-                    if (originalStatusBarsVisible) {
-                        controller.show(WindowInsetsCompat.Type.statusBars())
-                    } else {
-                        controller.hide(WindowInsetsCompat.Type.statusBars())
-                    }
-                    if (originalNavigationBarsVisible) {
-                        controller.show(WindowInsetsCompat.Type.navigationBars())
-                    } else {
-                        controller.hide(WindowInsetsCompat.Type.navigationBars())
-                    }
-                    controller.isAppearanceLightStatusBars = originalLightStatusBars
-                    controller.isAppearanceLightNavigationBars = originalLightNavigationBars
-                }
-            }
-        }
-    }
-
-    // 内嵌播放时锁定竖屏；全屏时锁定横屏（允许横屏正反方向）。
-    // 只有手动全屏状态（isFullscreen）决定方向，关闭播放器后恢复进入前的方向设置。
-    LaunchedEffect(activity, isFullscreen) {
-        if (activity != null) {
-            activity.requestedOrientation = if (isFullscreen) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-        }
-    }
-
-    // 全屏隐藏全部系统栏；内嵌隐藏状态栏但保留导航栏，状态栏高度由详情页黑色占位保留。
-    LaunchedEffect(insetsController, isFullscreen) {
-        val controller = insetsController ?: return@LaunchedEffect
-        if (isFullscreen) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.isAppearanceLightStatusBars = false
-            controller.isAppearanceLightNavigationBars = false
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-            controller.isAppearanceLightNavigationBars = originalLightNavigationBars
-            controller.show(WindowInsetsCompat.Type.navigationBars())
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-        }
-    }
-
-    // 信息面板显示时返回键先关闭面板；全屏时返回键退出全屏。
+    // 信息面板显示时返回键先关闭面板；全屏返回由播放页统一处理。
     BackHandler(enabled = infoExpanded) {
         infoExpanded = false
-    }
-    BackHandler(enabled = !infoExpanded && isFullscreen) {
-        onToggleFullscreen()
     }
 
     /* ------------------------------ 播放器 ------------------------------ */
@@ -345,7 +245,6 @@ fun PlayerPane(
         }
     }
 
-    // 进度轮询：只更新 Compose 状态，不改动播放器控制逻辑。
     LaunchedEffect(exoPlayer) {
         while (isActive) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -358,7 +257,6 @@ fun PlayerPane(
         }
     }
 
-    // 控制层自动隐藏：播放中且未打开播放信息面板时隐藏；暂停、缓冲或出错时保持。
     LaunchedEffect(
         controlsVisible,
         isPlaying,
@@ -469,7 +367,6 @@ fun PlayerPane(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     setPlayer(exoPlayer)
-                    // 不使用 Media3 默认控制栏，控制 UI 全部由 Compose 绘制。
                     setUseController(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
@@ -486,7 +383,6 @@ fun PlayerPane(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 非全屏底部渐隐暗角：衬托进度条，并与详情页过渡区域衔接。
         if (!isFullscreen) {
             Box(
                 modifier = Modifier
@@ -502,7 +398,6 @@ fun PlayerPane(
             )
         }
 
-        // 点击视频区域显示 / 隐藏控制层。
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -564,7 +459,6 @@ fun PlayerPane(
             }
         } else {
             if (controlsVisible && !infoExpanded) {
-                // 非全屏：仅保留播放按钮、右下角详情/全屏按钮与贴底进度条。
                 if (playbackState != Player.STATE_BUFFERING) {
                     Box(
                         modifier = Modifier
@@ -1234,7 +1128,7 @@ private fun formatTime(ms: Long): String {
     }
 }
 
-private fun Context.findActivity(): Activity? {
+internal fun Context.findActivity(): Activity? {
     var current: Context? = this
     while (current is ContextWrapper) {
         if (current is Activity) return current
