@@ -30,6 +30,7 @@ import com.xiaoxili.movies.data.TmdbTvSummary
 import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,10 +79,21 @@ data class HomeUiState(
     val error: String? = null,
     val homeScrollIndex: Int = 0,
     val homeScrollOffset: Int = 0,
-    val homeScrollResetVersion: Int = 0
+    val homeScrollResetVersion: Int = 0,
+    val searchQuery: String = "",
+    val searchMovies: List<TmdbMovieSummary> = emptyList(),
+    val searchPage: Int = 1,
+    val searchTotalPages: Int = 1,
+    val searchEndReached: Boolean = false,
+    val isSearching: Boolean = false,
+    val isLoadingMoreSearch: Boolean = false,
+    val searchError: String? = null
 ) {
     val hasFilter: Boolean
         get() = filter.genreId != null || filter.year != null || filter.region != null
+
+    val isSearchMode: Boolean
+        get() = searchQuery.isNotBlank()
 }
 
 data class TvHomeUiState(
@@ -93,8 +105,19 @@ data class TvHomeUiState(
     val endReached: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val error: String? = null
-)
+    val error: String? = null,
+    val searchQuery: String = "",
+    val searchShows: List<TmdbTvSummary> = emptyList(),
+    val searchPage: Int = 1,
+    val searchTotalPages: Int = 1,
+    val searchEndReached: Boolean = false,
+    val isSearching: Boolean = false,
+    val isLoadingMoreSearch: Boolean = false,
+    val searchError: String? = null
+) {
+    val isSearchMode: Boolean
+        get() = searchQuery.isNotBlank()
+}
 
 data class CmsSourceRef(
     val matchIndex: Int,
@@ -227,6 +250,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var homeJob: Job? = null
     private var tvJob: Job? = null
+    private var movieSearchJob: Job? = null
+    private var tvSearchJob: Job? = null
     private var detailJob: Job? = null
     private var cmsJob: Job? = null
     private var creditsJob: Job? = null
@@ -335,7 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             HomeSection.TV -> {
                 val tv = _tvState.value
-                if (tv.shows.isEmpty() && !tv.isLoading && tv.error == null) {
+                if (!tv.isSearchMode && tv.shows.isEmpty() && !tv.isLoading && tv.error == null) {
                     loadTv(reset = true)
                 }
             }
@@ -494,6 +519,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /* ------------------------------ 电影搜索 ------------------------------ */
+
+    fun updateMovieSearchQuery(query: String) {
+        val current = _homeState.value
+        if (current.searchQuery == query) return
+
+        movieSearchJob?.cancel()
+        val trimmed = query.trim()
+        _homeState.value = current.copy(
+            searchQuery = query,
+            searchMovies = emptyList(),
+            searchPage = 1,
+            searchTotalPages = 1,
+            searchEndReached = false,
+            isSearching = trimmed.isNotEmpty(),
+            isLoadingMoreSearch = false,
+            searchError = null
+        )
+
+        if (trimmed.isEmpty()) {
+            _homeState.value = _homeState.value.copy(isSearching = false)
+            return
+        }
+
+        movieSearchJob = viewModelScope.launch {
+            delay(300)
+            performMovieSearch(reset = true)
+        }
+    }
+
+    fun loadMoreMovieSearch() {
+        val state = _homeState.value
+        if (!state.isSearchMode || state.isSearching || state.isLoadingMoreSearch || state.searchEndReached) {
+            return
+        }
+        movieSearchJob?.cancel()
+        movieSearchJob = viewModelScope.launch {
+            performMovieSearch(reset = false)
+        }
+    }
+
+    fun retryMovieSearch() {
+        val query = _homeState.value.searchQuery.trim()
+        if (query.isEmpty()) return
+        movieSearchJob?.cancel()
+        _homeState.value = _homeState.value.copy(
+            isSearching = true,
+            isLoadingMoreSearch = false,
+            searchError = null
+        )
+        movieSearchJob = viewModelScope.launch {
+            performMovieSearch(reset = true)
+        }
+    }
+
+    private suspend fun performMovieSearch(reset: Boolean) {
+        val snapshot = _homeState.value
+        val query = snapshot.searchQuery.trim()
+        if (query.isEmpty()) return
+
+        val nextPage = if (reset) 1 else snapshot.searchPage + 1
+        _homeState.value = _homeState.value.copy(
+            isSearching = reset,
+            isLoadingMoreSearch = !reset,
+            searchError = null
+        )
+
+        try {
+            if (!tmdbApi.isConfigured) {
+                throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
+            }
+
+            val response = tmdbApi.searchMovies(query, nextPage)
+            if (_homeState.value.searchQuery.trim() != query) return
+
+            val pageItems = response.results
+                .asSequence()
+                .filter { it.id > 0 && !it.adult && !it.video }
+                .distinctBy { it.id }
+                .toList()
+
+            val base = if (reset) emptyList() else _homeState.value.searchMovies
+            val merged = (base + pageItems).distinctBy { it.id }
+
+            _homeState.value = _homeState.value.copy(
+                searchMovies = merged,
+                searchPage = response.page.coerceAtLeast(nextPage),
+                searchTotalPages = response.totalPages.coerceAtLeast(1),
+                searchEndReached = response.page >= response.totalPages || pageItems.isEmpty(),
+                isSearching = false,
+                isLoadingMoreSearch = false,
+                searchError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_homeState.value.searchQuery.trim() != query) return
+            _homeState.value = _homeState.value.copy(
+                isSearching = false,
+                isLoadingMoreSearch = false,
+                searchError = humanMessage(e)
+            )
+        }
+    }
+
     /* ------------------------------ 电视剧首页 ------------------------------ */
 
     fun selectTvTab(tab: HomeTab) {
@@ -638,6 +768,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbApi.topRatedTv(page)
                 }
             }
+        }
+    }
+
+    /* ------------------------------ 电视剧搜索 ------------------------------ */
+
+    fun updateTvSearchQuery(query: String) {
+        val current = _tvState.value
+        if (current.searchQuery == query) return
+
+        tvSearchJob?.cancel()
+        val trimmed = query.trim()
+        _tvState.value = current.copy(
+            searchQuery = query,
+            searchShows = emptyList(),
+            searchPage = 1,
+            searchTotalPages = 1,
+            searchEndReached = false,
+            isSearching = trimmed.isNotEmpty(),
+            isLoadingMoreSearch = false,
+            searchError = null
+        )
+
+        if (trimmed.isEmpty()) {
+            _tvState.value = _tvState.value.copy(isSearching = false)
+            return
+        }
+
+        tvSearchJob = viewModelScope.launch {
+            delay(300)
+            performTvSearch(reset = true)
+        }
+    }
+
+    fun loadMoreTvSearch() {
+        val state = _tvState.value
+        if (!state.isSearchMode || state.isSearching || state.isLoadingMoreSearch || state.searchEndReached) {
+            return
+        }
+        tvSearchJob?.cancel()
+        tvSearchJob = viewModelScope.launch {
+            performTvSearch(reset = false)
+        }
+    }
+
+    fun retryTvSearch() {
+        val query = _tvState.value.searchQuery.trim()
+        if (query.isEmpty()) return
+        tvSearchJob?.cancel()
+        _tvState.value = _tvState.value.copy(
+            isSearching = true,
+            isLoadingMoreSearch = false,
+            searchError = null
+        )
+        tvSearchJob = viewModelScope.launch {
+            performTvSearch(reset = true)
+        }
+    }
+
+    private suspend fun performTvSearch(reset: Boolean) {
+        val snapshot = _tvState.value
+        val query = snapshot.searchQuery.trim()
+        if (query.isEmpty()) return
+
+        val nextPage = if (reset) 1 else snapshot.searchPage + 1
+        _tvState.value = _tvState.value.copy(
+            isSearching = reset,
+            isLoadingMoreSearch = !reset,
+            searchError = null
+        )
+
+        try {
+            if (!tmdbApi.isConfigured) {
+                throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
+            }
+
+            val response = tmdbApi.searchTv(query, nextPage)
+            if (_tvState.value.searchQuery.trim() != query) return
+
+            val pageItems = response.results
+                .asSequence()
+                .filter { it.id > 0 && !it.adult }
+                .distinctBy { it.id }
+                .toList()
+
+            val base = if (reset) emptyList() else _tvState.value.searchShows
+            val merged = (base + pageItems).distinctBy { it.id }
+
+            _tvState.value = _tvState.value.copy(
+                searchShows = merged,
+                searchPage = response.page.coerceAtLeast(nextPage),
+                searchTotalPages = response.totalPages.coerceAtLeast(1),
+                searchEndReached = response.page >= response.totalPages || pageItems.isEmpty(),
+                isSearching = false,
+                isLoadingMoreSearch = false,
+                searchError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_tvState.value.searchQuery.trim() != query) return
+            _tvState.value = _tvState.value.copy(
+                isSearching = false,
+                isLoadingMoreSearch = false,
+                searchError = humanMessage(e)
+            )
         }
     }
 
