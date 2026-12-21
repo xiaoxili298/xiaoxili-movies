@@ -1,6 +1,9 @@
 package com.xiaoxili.movies.ui
 
-import android.content.res.Configuration
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -64,10 +69,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,13 +80,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -92,11 +92,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.xiaoxili.movies.CmsSourceRef
 import com.xiaoxili.movies.DetailUiState
 import com.xiaoxili.movies.MainViewModel
+import com.xiaoxili.movies.PlaybackRequest
 import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCrewMember
 import com.xiaoxili.movies.data.TmdbMovieSummary
@@ -107,7 +112,7 @@ private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
 private const val CAST_PAGE_SIZE = 4
 private const val MAX_CAST_COUNT = 8
-private val EMBEDDED_TRANSITION_HEIGHT = 20.dp
+private val PLAYER_TRANSITION_HEIGHT = 20.dp
 
 @Composable
 fun DetailScreen(
@@ -117,24 +122,10 @@ fun DetailScreen(
 ) {
     val state by viewModel.detailState.collectAsState()
     val playback by viewModel.playback.collectAsState()
-    val hasPlayback = playback != null
-    var playerFullscreen by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(playback) {
-        if (playback == null) {
-            playerFullscreen = false
-        }
-    }
-
-    val closePlayback: () -> Unit = {
-        playerFullscreen = false
-        viewModel.clearPlayback()
-    }
-
-    // 内嵌播放时系统返回先关闭播放器；全屏时由播放器组件处理返回并退出全屏。
-    BackHandler(enabled = hasPlayback && !playerFullscreen) {
-        closePlayback()
-    }
+    var showPlayerPage by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    var playerFullscreen by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    var autoPlayRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
 
     val listState: LazyListState = remember(state.movieId) {
         LazyListState(
@@ -154,424 +145,521 @@ fun DetailScreen(
             }
         }
     }
+
+    val density = LocalDensity.current
+    val liveStatusBarInset = with(density) {
+        WindowInsets.statusBars.getTop(this).toDp()
+    }
+    var playerStatusBarInset by remember { mutableStateOf(liveStatusBarInset) }
+    SideEffect {
+        if (!showPlayerPage && liveStatusBarInset != playerStatusBarInset) {
+            playerStatusBarInset = liveStatusBarInset
+        }
+    }
+
+    val exitPlayerPage: () -> Unit = {
+        playerFullscreen = false
+        viewModel.clearPlayback()
+        showPlayerPage = false
+        autoPlayRequested = false
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        if (showPlayerPage) {
+            PlayerDetailPage(
+                state = state,
+                playback = playback,
+                viewModel = viewModel,
+                playerFullscreen = playerFullscreen,
+                onFullscreenChange = { playerFullscreen = it },
+                playerStatusBarInset = playerStatusBarInset,
+                autoPlayRequested = autoPlayRequested,
+                onAutoPlayRequestedChange = { autoPlayRequested = it },
+                onExitPage = exitPlayerPage,
+                onOpenSimilarMovie = { movie ->
+                    val sourceMovieId = state.movieId
+                    exitPlayerPage()
+                    if (sourceMovieId != null) {
+                        viewModel.openSimilarMovie(
+                            sourceMovieId = sourceMovieId,
+                            movie = movie,
+                            scrollIndex = 0,
+                            scrollOffset = 0
+                        )
+                    }
+                }
+            )
+        } else {
+            DetailContent(
+                state = state,
+                listState = listState,
+                viewModel = viewModel,
+                onBack = onBack,
+                onPlay = {
+                    val movieId = state.movieId
+                    if (movieId != null) {
+                        viewModel.saveDetailScrollPosition(
+                            movieId = movieId,
+                            index = listState.firstVisibleItemIndex,
+                            offset = listState.firstVisibleItemScrollOffset
+                        )
+                    }
+                    playerFullscreen = false
+                    autoPlayRequested = false
+                    showPlayerPage = true
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailContent(
+    state: DetailUiState,
+    listState: LazyListState,
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onPlay: () -> Unit
+) {
     val detailReady = state.detail != null &&
         !state.isLoadingDetail &&
         state.detailError == null &&
         !state.unreleased
 
-    // 播放期间限制列表最多滚动到 Hero 片名区域贴住播放器下方。
-    val heroHeights = remember { mutableStateMapOf<Int, Int>() }
-    val titleAreaHeights = remember { mutableStateMapOf<Int, Int>() }
-    val heroHeightPx = state.movieId?.let { heroHeights[it] } ?: 0
-    val titleAreaHeightPx = state.movieId?.let { titleAreaHeights[it] } ?: 0
-    val limitReady = heroHeightPx > 0 && titleAreaHeightPx > 0
-    val maxScrollPx = (heroHeightPx - titleAreaHeightPx).coerceAtLeast(0)
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "hero") {
+            DetailHero(
+                state = state,
+                onBack = onBack,
+                applyStatusBarPadding = true
+            )
+        }
 
-    // 拖动由 NestedScrollConnection.onPreScroll 限位；惯性滚动由自定义 FlingBehavior
-    // 在每一帧把正向位移裁剪到剩余可滚动距离，并在到达边界时结束 fling、不返还残余速度。
-    val defaultFlingBehavior = ScrollableDefaults.flingBehavior()
-    val limitActiveState = rememberUpdatedState(hasPlayback && limitReady)
-    val maxScrollState = rememberUpdatedState(maxScrollPx)
-    val listStateForFling = rememberUpdatedState(listState)
-    val limitedFlingBehavior = remember(defaultFlingBehavior) {
-        object : FlingBehavior {
-            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-                val parentScope = this
-                if (!limitActiveState.value) {
-                    return with(defaultFlingBehavior) {
-                        parentScope.performFling(initialVelocity)
+        if (state.detail != null && !state.unreleased) {
+            item(key = "meta") {
+                PaddedSection {
+                    DetailMeta(
+                        state = state,
+                        onPlay = onPlay
+                    )
+                }
+            }
+        }
+
+        if (state.isLoadingDetail) {
+            item(key = "detail-loading") {
+                PaddedSection {
+                    LoadingCard("正在获取影片详情…")
+                }
+            }
+        }
+
+        val detailError = state.detailError
+        if (detailError != null) {
+            item(key = "detail-error") {
+                PaddedSection {
+                    ErrorCard(
+                        message = detailError,
+                        actionLabel = "重新加载",
+                        onAction = viewModel::retryDetail
+                    )
+                }
+            }
+        }
+
+        if (state.unreleased) {
+            item(key = "unreleased") {
+                PaddedSection {
+                    InfoCard(
+                        title = "该影片尚未上映",
+                        message = "未上映影片不提供片源搜索与播放，请等正式上映后再来。",
+                        tone = InfoTone.Warning
+                    )
+                }
+            }
+        }
+
+        if (detailReady) {
+            item(key = "cast") {
+                PaddedSection {
+                    CastSection(
+                        state = state,
+                        onRetry = viewModel::retryCredits
+                    )
+                }
+            }
+
+            item(key = "director") {
+                PaddedSection {
+                    DirectorSection(
+                        state = state,
+                        onRetry = viewModel::retryCredits
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDetailPage(
+    state: DetailUiState,
+    playback: PlaybackRequest?,
+    viewModel: MainViewModel,
+    playerFullscreen: Boolean,
+    onFullscreenChange: (Boolean) -> Unit,
+    playerStatusBarInset: Dp,
+    autoPlayRequested: Boolean,
+    onAutoPlayRequestedChange: (Boolean) -> Unit,
+    onExitPage: () -> Unit,
+    onOpenSimilarMovie: (TmdbMovieSummary) -> Unit
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val window = activity?.window
+    val insetsController = remember(window) {
+        window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+    }
+    val originalOrientation = rememberSaveable {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val originalLightStatusBars = rememberSaveable {
+        insetsController?.isAppearanceLightStatusBars ?: false
+    }
+    val originalLightNavigationBars = rememberSaveable {
+        insetsController?.isAppearanceLightNavigationBars ?: false
+    }
+    val originalSystemBarsBehavior = rememberSaveable {
+        insetsController?.systemBarsBehavior ?: WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+    }
+    val originalStatusBarsVisible = rememberSaveable {
+        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        insets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
+    }
+    val originalNavigationBarsVisible = rememberSaveable {
+        val insets = window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        insets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
+    }
+
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (activity?.isChangingConfigurations != true) {
+                activity?.requestedOrientation = originalOrientation
+                insetsController?.let { controller ->
+                    controller.systemBarsBehavior = originalSystemBarsBehavior
+                    if (originalStatusBarsVisible) {
+                        controller.show(WindowInsetsCompat.Type.statusBars())
+                    } else {
+                        controller.hide(WindowInsetsCompat.Type.statusBars())
                     }
-                }
-
-                val currentListState = listStateForFling.value
-                val maxScroll = maxScrollState.value
-                val index = currentListState.firstVisibleItemIndex
-                val offset = currentListState.firstVisibleItemScrollOffset
-                var remainingForward = if (index > 0) {
-                    0f
-                } else {
-                    (maxScroll - offset).coerceAtLeast(0).toFloat()
-                }
-
-                if (initialVelocity > 0f && remainingForward <= 0f) {
-                    return 0f
-                }
-
-                var stoppedAtLimit = false
-                val clampScope = object : ScrollScope {
-                    override fun scrollBy(pixels: Float): Float {
-                        if (!limitActiveState.value) {
-                            return parentScope.scrollBy(pixels)
-                        }
-                        if (pixels <= 0f) {
-                            return parentScope.scrollBy(pixels)
-                        }
-                        if (remainingForward <= 0f) {
-                            stoppedAtLimit = true
-                            return 0f
-                        }
-
-                        val allowed = minOf(pixels, remainingForward)
-                        val consumed = parentScope.scrollBy(allowed)
-                        if (consumed < allowed - 0.5f) {
-                            stoppedAtLimit = true
-                        }
-                        remainingForward = (remainingForward - consumed).coerceAtLeast(0f)
-                        if (remainingForward <= 0f) {
-                            stoppedAtLimit = true
-                        }
-                        return consumed
+                    if (originalNavigationBarsVisible) {
+                        controller.show(WindowInsetsCompat.Type.navigationBars())
+                    } else {
+                        controller.hide(WindowInsetsCompat.Type.navigationBars())
                     }
+                    controller.isAppearanceLightStatusBars = originalLightStatusBars
+                    controller.isAppearanceLightNavigationBars = originalLightNavigationBars
                 }
-
-                val leftover = with(defaultFlingBehavior) {
-                    clampScope.performFling(initialVelocity)
-                }
-                // 返回 0 残余速度，避免 overscroll 在自定义边界处触发回弹。
-                return if (stoppedAtLimit) 0f else leftover
             }
         }
     }
 
-    val scrollLimitConnection = remember(
-        listState,
-        hasPlayback,
-        limitReady,
-        maxScrollPx
-    ) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (!hasPlayback || !limitReady || available.y >= 0f) {
-                    return Offset.Zero
-                }
+    LaunchedEffect(activity, playerFullscreen) {
+        if (activity != null) {
+            activity.requestedOrientation = if (playerFullscreen) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
 
-                // 索引 > 0 说明已经越过片名边界，禁止继续向深处滚动。
-                if (listState.firstVisibleItemIndex > 0) {
-                    return Offset(0f, available.y)
-                }
+    LaunchedEffect(insetsController, playerFullscreen) {
+        val controller = insetsController ?: return@LaunchedEffect
+        if (playerFullscreen) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.isAppearanceLightNavigationBars = originalLightNavigationBars
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+    }
 
-                val currentOffset = listState.firstVisibleItemScrollOffset
-                val remaining = (maxScrollPx - currentOffset)
-                    .coerceAtLeast(0)
-                    .toFloat()
-                val distance = -available.y
-                if (distance <= remaining) {
-                    return Offset.Zero
-                }
+    BackHandler(enabled = playerFullscreen) {
+        onFullscreenChange(false)
+    }
+    BackHandler(enabled = !playerFullscreen) {
+        onExitPage()
+    }
 
-                // 只消费超出上限的位移，剩余部分仍交给 LazyColumn 正常滚动。
-                return Offset(0f, -(distance - remaining))
+    var cmsSearchRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    LaunchedEffect(state.movieId, state.cmsResult, state.isSearchingSources, state.cmsError) {
+        if (
+            !cmsSearchRequested &&
+            state.cmsResult == null &&
+            !state.isSearchingSources &&
+            state.cmsError == null
+        ) {
+            cmsSearchRequested = true
+            viewModel.retryCmsSearch()
+        }
+    }
+
+    var similarRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    LaunchedEffect(state.movieId, state.similarMovies, state.isLoadingSimilar, state.similarError) {
+        if (
+            !similarRequested &&
+            state.similarMovies.isEmpty() &&
+            !state.isLoadingSimilar &&
+            state.similarError == null
+        ) {
+            similarRequested = true
+            viewModel.retrySimilar()
+        }
+    }
+
+    LaunchedEffect(state.movieId, state.allSources, playback) {
+        if (playback == null && !autoPlayRequested && state.allSources.isNotEmpty()) {
+            val sourceIndex = state.selectedSourceIndex
+                .coerceIn(0, state.allSources.lastIndex)
+            val episodes = state.allSources[sourceIndex].source.episodes
+            if (episodes.isNotEmpty()) {
+                onAutoPlayRequestedChange(true)
+                val episodeIndex = state.selectedEpisodeIndex
+                    .coerceIn(0, episodes.lastIndex)
+                viewModel.playEpisode(sourceIndex, episodeIndex)
             }
         }
     }
 
     BoxWithConstraints(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .nestedScroll(scrollLimitConnection)
     ) {
-        val density = LocalDensity.current
-        val liveStatusBarInset = with(density) {
-            WindowInsets.statusBars.getTop(this).toDp()
-        }
-        // 内嵌 16:9 高度按短边计算，横屏全屏期间也保持稳定。
         val liveVideoHeight = minOf(maxWidth, maxHeight) * 9f / 16f
-        var embeddedStatusBarInset by remember { mutableStateOf(liveStatusBarInset) }
         var embeddedVideoHeight by remember { mutableStateOf(liveVideoHeight) }
-        val isPortrait = LocalConfiguration.current.orientation ==
-            Configuration.ORIENTATION_PORTRAIT
-
         SideEffect {
-            if (!playerFullscreen) {
-                if (embeddedVideoHeight != liveVideoHeight) {
-                    embeddedVideoHeight = liveVideoHeight
-                }
-                // 非全屏播放期间状态栏会隐藏，保留进入播放前的状态栏高度做黑色占位。
-                if (!hasPlayback && isPortrait && embeddedStatusBarInset != liveStatusBarInset) {
-                    embeddedStatusBarInset = liveStatusBarInset
-                }
+            if (!playerFullscreen && embeddedVideoHeight != liveVideoHeight) {
+                embeddedVideoHeight = liveVideoHeight
             }
         }
-
-        val animatedVideoHeight by animateDpAsState(
-            targetValue = if (hasPlayback) embeddedVideoHeight else 0.dp,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            label = "embeddedPlayerHeight"
-        )
-        val revealAlpha by animateFloatAsState(
-            targetValue = if (hasPlayback) 1f else 0f,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            label = "embeddedPlayerFade"
-        )
-        val playerVideoRegionHeight = embeddedStatusBarInset + animatedVideoHeight
-        val embeddedTransitionHeight = if (hasPlayback && !playerFullscreen) {
-            EMBEDDED_TRANSITION_HEIGHT
-        } else {
-            0.dp
-        }
-        val playerRegionHeight = playerVideoRegionHeight + embeddedTransitionHeight
-        val listTopPadding = if (hasPlayback) playerRegionHeight else 0.dp
-
+        val videoRegionHeight = playerStatusBarInset + embeddedVideoHeight
+        val totalPlayerArea = videoRegionHeight + PLAYER_TRANSITION_HEIGHT
         val pageBackground = MaterialTheme.colorScheme.background
-        val embeddedTransitionBrush = remember(pageBackground) {
+        val transitionBrush = remember(pageBackground) {
             Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = 0.55f),
                 0.65f to pageBackground.copy(alpha = 0.88f),
                 1f to pageBackground
             )
         }
+        val playerListState = remember(state.movieId) { LazyListState() }
 
         LazyColumn(
-            state = listState,
+            state = playerListState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = listTopPadding)
+                .padding(top = if (playerFullscreen) 0.dp else totalPlayerArea)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            flingBehavior = limitedFlingBehavior
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "hero") {
-                DetailHero(
-                    state = state,
-                    onBack = onBack,
-                    applyStatusBarPadding = !hasPlayback,
-                    onHeroHeightChanged = { height ->
-                        if (!playerFullscreen) {
-                            val movieId = state.movieId
-                            if (movieId != null && heroHeights[movieId] != height) {
-                                heroHeights[movieId] = height
-                            }
-                        }
-                    },
-                    onTitleAreaHeightChanged = { height ->
-                        if (!playerFullscreen) {
-                            val movieId = state.movieId
-                            if (movieId != null && titleAreaHeights[movieId] != height) {
-                                titleAreaHeights[movieId] = height
-                            }
+            item(key = "source-header") {
+                PaddedSection {
+                    SourceSectionHeader(
+                        state = state,
+                        onSearch = viewModel::retryCmsSearch
+                    )
+                }
+            }
+
+            when {
+                state.isSearchingSources -> {
+                    item(key = "cms-loading") {
+                        PaddedSection {
+                            LoadingCard("正在聚合搜索采集站…")
                         }
                     }
-                )
-            }
-
-            if (state.detail != null && !state.unreleased) {
-                item(key = "meta") {
-                    PaddedSection {
-                        DetailMeta(state = state)
-                    }
-                }
-            }
-
-            if (state.isLoadingDetail) {
-                item(key = "detail-loading") {
-                    PaddedSection {
-                        LoadingCard("正在获取影片详情…")
-                    }
-                }
-            }
-
-            val detailError = state.detailError
-            if (detailError != null) {
-                item(key = "detail-error") {
-                    PaddedSection {
-                        ErrorCard(
-                            message = detailError,
-                            actionLabel = "重新加载",
-                            onAction = viewModel::retryDetail
-                        )
-                    }
-                }
-            }
-
-            if (state.unreleased) {
-                item(key = "unreleased") {
-                    PaddedSection {
-                        InfoCard(
-                            title = "该影片尚未上映",
-                            message = "未上映影片不提供片源搜索与播放，请等正式上映后再来。",
-                            tone = InfoTone.Warning
-                        )
-                    }
-                }
-            }
-
-            if (detailReady) {
-                item(key = "cast") {
-                    PaddedSection {
-                        CastSection(
-                            state = state,
-                            onRetry = viewModel::retryCredits
-                        )
-                    }
                 }
 
-                item(key = "director") {
-                    PaddedSection {
-                        DirectorSection(
-                            state = state,
-                            onRetry = viewModel::retryCredits
-                        )
-                    }
-                }
-
-                item(key = "source-header") {
-                    PaddedSection {
-                        SourceSectionHeader(
-                            state = state,
-                            onSearch = viewModel::retryCmsSearch
-                        )
-                    }
-                }
-
-                when {
-                    state.isSearchingSources -> {
-                        item(key = "cms-loading") {
-                            PaddedSection {
-                                LoadingCard("正在聚合搜索采集站…")
+                state.cmsError != null -> {
+                    val cmsError = state.cmsError.orEmpty()
+                    val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
+                    item(key = "cms-error") {
+                        PaddedSection {
+                            if (isConfigHint) {
+                                SoftNoticeCard(
+                                    title = "尚未配置采集站",
+                                    message = cmsError,
+                                    actionLabel = "重新搜索",
+                                    onAction = viewModel::retryCmsSearch
+                                )
+                            } else {
+                                ErrorCard(
+                                    message = cmsError,
+                                    actionLabel = "重新搜索",
+                                    onAction = viewModel::retryCmsSearch
+                                )
                             }
                         }
                     }
+                }
 
-                    state.cmsError != null -> {
-                        val cmsError = state.cmsError.orEmpty()
-                        val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
-                        item(key = "cms-error") {
-                            PaddedSection {
-                                if (isConfigHint) {
-                                    SoftNoticeCard(
-                                        title = "尚未配置采集站",
-                                        message = cmsError,
-                                        actionLabel = "重新搜索",
-                                        onAction = viewModel::retryCmsSearch
-                                    )
-                                } else {
-                                    ErrorCard(
-                                        message = cmsError,
-                                        actionLabel = "重新搜索",
-                                        onAction = viewModel::retryCmsSearch
-                                    )
+                state.cmsResult == null -> {
+                    item(key = "cms-idle") {
+                        PaddedSection {
+                            InfoCard(
+                                title = "按片名 + 年份搜索片源",
+                                message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
+                                tone = InfoTone.Neutral
+                            )
+                        }
+                    }
+                }
+
+                state.matches.isEmpty() -> {
+                    item(key = "cms-empty") {
+                        PaddedSection {
+                            InfoCard(
+                                title = "没有找到可用线路",
+                                message = buildString {
+                                    append("采集站未匹配到「")
+                                    append(state.movieTitle)
+                                    state.movieYear?.let { append(" ($it)") }
+                                    append("」的片源。可能是年份不一致或站点暂未收录。")
+                                },
+                                tone = InfoTone.Neutral
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    item(key = "source-card") {
+                        PaddedSection {
+                            SourceCard(
+                                state = state,
+                                onSelect = viewModel::selectSource,
+                                onEpisodeClick = { sourceIndex, episodeIndex ->
+                                    onAutoPlayRequestedChange(true)
+                                    viewModel.playEpisode(sourceIndex, episodeIndex)
                                 }
-                            }
-                        }
-                    }
-
-                    state.cmsResult == null -> {
-                        item(key = "cms-idle") {
-                            PaddedSection {
-                                InfoCard(
-                                    title = "按片名 + 年份搜索片源",
-                                    message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
-                                    tone = InfoTone.Neutral
-                                )
-                            }
-                        }
-                    }
-
-                    state.matches.isEmpty() -> {
-                        item(key = "cms-empty") {
-                            PaddedSection {
-                                InfoCard(
-                                    title = "没有找到可用线路",
-                                    message = buildString {
-                                        append("采集站未匹配到「")
-                                        append(state.movieTitle)
-                                        state.movieYear?.let { append(" ($it)") }
-                                        append("」的片源。可能是年份不一致或站点暂未收录。")
-                                    },
-                                    tone = InfoTone.Neutral
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        item(key = "source-card") {
-                            PaddedSection {
-                                SourceCard(
-                                    state = state,
-                                    onSelect = viewModel::selectSource,
-                                    onEpisodeClick = { sourceIndex, episodeIndex ->
-                                        viewModel.playEpisode(sourceIndex, episodeIndex)
-                                    }
-                                )
-                            }
+                            )
                         }
                     }
                 }
+            }
 
-                item(key = "similar-movies") {
-                    PaddedSection {
-                        SimilarSection(
-                            state = state,
-                            onRetry = viewModel::retrySimilar,
-                            onMovieClick = { movie ->
-                                val sourceMovieId = state.movieId
-                                if (sourceMovieId != null) {
-                                    viewModel.openSimilarMovie(
-                                        sourceMovieId = sourceMovieId,
-                                        movie = movie,
-                                        scrollIndex = listState.firstVisibleItemIndex,
-                                        scrollOffset = listState.firstVisibleItemScrollOffset
-                                    )
-                                }
-                            }
-                        )
-                    }
+            item(key = "similar-movies") {
+                PaddedSection {
+                    SimilarSection(
+                        state = state,
+                        onRetry = viewModel::retrySimilar,
+                        onMovieClick = onOpenSimilarMovie
+                    )
                 }
             }
         }
 
-        val currentPlayback = playback
-        if (currentPlayback != null) {
-            if (playerFullscreen) {
+        if (!playerFullscreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = videoRegionHeight)
+                    .fillMaxWidth()
+                    .height(PLAYER_TRANSITION_HEIGHT)
+                    .background(transitionBrush)
+            )
+        }
+
+        if (playback != null) {
+            Box(
+                modifier = (if (playerFullscreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(videoRegionHeight)
+                }).align(Alignment.TopStart)
+            ) {
                 PlayerPane(
-                    request = currentPlayback,
-                    isFullscreen = true,
-                    topInset = 0.dp,
-                    onToggleFullscreen = { playerFullscreen = !playerFullscreen },
-                    onClose = closePlayback,
+                    request = playback,
+                    isFullscreen = playerFullscreen,
+                    topInset = if (playerFullscreen) 0.dp else playerStatusBarInset,
+                    onToggleFullscreen = {
+                        onFullscreenChange(!playerFullscreen)
+                    },
+                    onClose = {
+                        viewModel.clearPlayback()
+                        if (playerFullscreen) {
+                            onFullscreenChange(false)
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(playerRegionHeight)
-                ) {
-                    PlayerPane(
-                        request = currentPlayback,
-                        isFullscreen = false,
-                        topInset = embeddedStatusBarInset,
-                        onToggleFullscreen = { playerFullscreen = !playerFullscreen },
-                        onClose = closePlayback,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(playerVideoRegionHeight)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(EMBEDDED_TRANSITION_HEIGHT)
-                            .background(embeddedTransitionBrush)
-                    )
-
-                    if (revealAlpha < 1f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Color.Black.copy(
-                                        alpha = (1f - revealAlpha).coerceIn(0f, 1f)
-                                    )
-                                )
+            }
+        } else if (!playerFullscreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(videoRegionHeight)
+                    .background(Color.Black)
+                    .padding(top = playerStatusBarInset),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (
+                        state.isSearchingSources ||
+                        (state.cmsResult == null && state.cmsError == null)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "正在准备片源…",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (state.cmsError != null) {
+                        Text(
+                            text = "片源搜索失败",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "请在下方重试或选择线路",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            text = "在下方选择线路与剧集开始播放",
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }
@@ -676,7 +764,6 @@ private fun DetailHero(
             iconSize = 52.dp
         )
 
-        // 底部较长的渐变：从透明自然过渡到页面背景色，让竖版海报柔和地融入内容区。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -693,7 +780,6 @@ private fun DetailHero(
                 )
         )
 
-        // 片名和标签位于已渐变为页面背景的区域，使用页面文字颜色；不再叠加黑色遮罩。
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -773,7 +859,10 @@ private fun HeroTag(text: String) {
 /* ------------------------------ 评分与简介 ------------------------------ */
 
 @Composable
-private fun DetailMeta(state: DetailUiState) {
+private fun DetailMeta(
+    state: DetailUiState,
+    onPlay: () -> Unit
+) {
     val extraColors = LocalCinemaColors.current
     var overviewExpanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
 
@@ -782,38 +871,88 @@ private fun DetailMeta(state: DetailUiState) {
     val overview = state.detail?.overview.orEmpty().trim()
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (rating > 0.0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = extraColors.rating
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = String.format(Locale.US, "%.1f", rating),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (voteCount > 0) {
-                        "TMDB 评分 · $voteCount 人评分"
-                    } else {
-                        "TMDB 评分"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (rating > 0.0) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = extraColors.rating
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f", rating),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (voteCount > 0) {
+                            "TMDB 评分 · $voteCount 人评分"
+                        } else {
+                            "TMDB 评分"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "暂无 TMDB 评分",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-        } else {
-            Text(
-                text = "暂无 TMDB 评分",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Surface(
+                onClick = onPlay,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (state.isSearchingSources) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Text(
+                            text = "搜索中",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "播放",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -997,7 +1136,6 @@ private fun DirectorSection(
     val directors = state.directors
     val hasCreditsError = state.creditsError != null
 
-    // 没有导演数据且不在加载/报错时，不显示空白区域。
     if (directors.isEmpty() && !state.isLoadingCredits && !hasCreditsError) return
 
     var expanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
