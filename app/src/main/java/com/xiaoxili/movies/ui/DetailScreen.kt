@@ -107,6 +107,7 @@ private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 private const val PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
 private const val CAST_PAGE_SIZE = 4
 private const val MAX_CAST_COUNT = 8
+private val EMBEDDED_TRANSITION_HEIGHT = 20.dp
 
 @Composable
 fun DetailScreen(
@@ -169,15 +170,14 @@ fun DetailScreen(
     // 拖动由 NestedScrollConnection.onPreScroll 限位；惯性滚动由自定义 FlingBehavior
     // 在每一帧把正向位移裁剪到剩余可滚动距离，并在到达边界时结束 fling、不返还残余速度。
     val defaultFlingBehavior = ScrollableDefaults.flingBehavior()
-    val hasPlaybackState = rememberUpdatedState(hasPlayback)
-    val limitReadyState = rememberUpdatedState(limitReady)
+    val limitActiveState = rememberUpdatedState(hasPlayback && limitReady)
     val maxScrollState = rememberUpdatedState(maxScrollPx)
     val listStateForFling = rememberUpdatedState(listState)
     val limitedFlingBehavior = remember(defaultFlingBehavior) {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
                 val parentScope = this
-                if (!hasPlaybackState.value) {
+                if (!limitActiveState.value) {
                     return with(defaultFlingBehavior) {
                         parentScope.performFling(initialVelocity)
                     }
@@ -187,11 +187,6 @@ fun DetailScreen(
                 val maxScroll = maxScrollState.value
                 val index = currentListState.firstVisibleItemIndex
                 val offset = currentListState.firstVisibleItemScrollOffset
-                if (index == 0 && !limitReadyState.value) {
-                    return with(defaultFlingBehavior) {
-                        parentScope.performFling(initialVelocity)
-                    }
-                }
                 var remainingForward = if (index > 0) {
                     0f
                 } else {
@@ -205,7 +200,7 @@ fun DetailScreen(
                 var stoppedAtLimit = false
                 val clampScope = object : ScrollScope {
                     override fun scrollBy(pixels: Float): Float {
-                        if (!hasPlaybackState.value) {
+                        if (!limitActiveState.value) {
                             return parentScope.scrollBy(pixels)
                         }
                         if (pixels <= 0f) {
@@ -249,16 +244,13 @@ fun DetailScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (!hasPlayback || available.y >= 0f) {
+                if (!hasPlayback || !limitReady || available.y >= 0f) {
                     return Offset.Zero
                 }
 
                 // 索引 > 0 说明已经越过片名边界，禁止继续向深处滚动。
                 if (listState.firstVisibleItemIndex > 0) {
                     return Offset(0f, available.y)
-                }
-                if (!limitReady) {
-                    return Offset.Zero
                 }
 
                 val currentOffset = listState.firstVisibleItemScrollOffset
@@ -273,6 +265,15 @@ fun DetailScreen(
                 // 只消费超出上限的位移，剩余部分仍交给 LazyColumn 正常滚动。
                 return Offset(0f, -(distance - remaining))
             }
+        }
+    }
+
+    LaunchedEffect(hasPlayback, limitReady, maxScrollPx, playerFullscreen) {
+        if (!hasPlayback || !limitReady || playerFullscreen) return@LaunchedEffect
+        val index = listState.firstVisibleItemIndex
+        val offset = listState.firstVisibleItemScrollOffset
+        if (index > 0 || offset > maxScrollPx) {
+            listState.animateScrollToItem(index = 0, scrollOffset = maxScrollPx)
         }
     }
 
@@ -298,7 +299,8 @@ fun DetailScreen(
                 if (embeddedVideoHeight != liveVideoHeight) {
                     embeddedVideoHeight = liveVideoHeight
                 }
-                if (isPortrait && embeddedStatusBarInset != liveStatusBarInset) {
+                // 非全屏播放期间状态栏会隐藏，保留进入播放前的状态栏高度做黑色占位。
+                if (!hasPlayback && isPortrait && embeddedStatusBarInset != liveStatusBarInset) {
                     embeddedStatusBarInset = liveStatusBarInset
                 }
             }
@@ -314,8 +316,23 @@ fun DetailScreen(
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "embeddedPlayerFade"
         )
-        val playerRegionHeight = embeddedStatusBarInset + animatedVideoHeight
+        val playerVideoRegionHeight = embeddedStatusBarInset + animatedVideoHeight
+        val embeddedTransitionHeight = if (hasPlayback && !playerFullscreen) {
+            EMBEDDED_TRANSITION_HEIGHT
+        } else {
+            0.dp
+        }
+        val playerRegionHeight = playerVideoRegionHeight + embeddedTransitionHeight
         val listTopPadding = if (hasPlayback) playerRegionHeight else 0.dp
+
+        val pageBackground = MaterialTheme.colorScheme.background
+        val embeddedTransitionBrush = remember(pageBackground) {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.55f),
+                0.65f to pageBackground.copy(alpha = 0.88f),
+                1f to pageBackground
+            )
+        }
 
         LazyColumn(
             state = listState,
@@ -520,34 +537,53 @@ fun DetailScreen(
 
         val currentPlayback = playback
         if (currentPlayback != null) {
-            PlayerPane(
-                request = currentPlayback,
-                isFullscreen = playerFullscreen,
-                topInset = if (playerFullscreen) 0.dp else embeddedStatusBarInset,
-                onToggleFullscreen = { playerFullscreen = !playerFullscreen },
-                onClose = closePlayback,
-                modifier = if (playerFullscreen) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .height(playerRegionHeight)
-                        .align(Alignment.TopStart)
-                }
-            )
-
-            if (!playerFullscreen && revealAlpha < 1f) {
+            if (playerFullscreen) {
+                PlayerPane(
+                    request = currentPlayback,
+                    isFullscreen = true,
+                    topInset = 0.dp,
+                    onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                    onClose = closePlayback,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
                         .height(playerRegionHeight)
-                        .background(
-                            Color.Black.copy(
-                                alpha = (1f - revealAlpha).coerceIn(0f, 1f)
-                            )
+                ) {
+                    PlayerPane(
+                        request = currentPlayback,
+                        isFullscreen = false,
+                        topInset = embeddedStatusBarInset,
+                        onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                        onClose = closePlayback,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(playerVideoRegionHeight)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(EMBEDDED_TRANSITION_HEIGHT)
+                            .background(embeddedTransitionBrush)
+                    )
+
+                    if (revealAlpha < 1f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color.Black.copy(
+                                        alpha = (1f - revealAlpha).coerceIn(0f, 1f)
+                                    )
+                                )
                         )
-                )
+                    }
+                }
             }
         }
     }
