@@ -67,6 +67,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.xiaoxili.movies.DetailUiState
 import com.xiaoxili.movies.MainViewModel
+import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbCastMember
 import com.xiaoxili.movies.data.TmdbCrewMember
 import java.util.Locale
@@ -86,7 +87,7 @@ fun DetailScreen(
 ) {
     val state by viewModel.detailState.collectAsState()
 
-    val listState: LazyListState = remember(state.movieId) {
+    val listState: LazyListState = remember(state.mediaType, state.movieId) {
         LazyListState(
             firstVisibleItemIndex = state.detailScrollIndex,
             firstVisibleItemScrollOffset = state.detailScrollOffset
@@ -105,7 +106,12 @@ fun DetailScreen(
         }
     }
 
-    val detailReady = state.detail != null &&
+    val hasDetail = if (state.mediaType == MediaType.TV) {
+        state.tvDetail != null
+    } else {
+        state.detail != null
+    }
+    val detailReady = hasDetail &&
         !state.isLoadingDetail &&
         state.detailError == null &&
         !state.unreleased
@@ -128,7 +134,7 @@ fun DetailScreen(
             )
         }
 
-        if (state.detail != null && !state.unreleased) {
+        if (hasDetail && !state.unreleased) {
             item(key = "meta") {
                 PaddedSection {
                     DetailMeta(
@@ -142,7 +148,7 @@ fun DetailScreen(
         if (state.isLoadingDetail) {
             item(key = "detail-loading") {
                 PaddedSection {
-                    LoadingCard("正在获取影片详情…")
+                    LoadingCard("正在获取详情…")
                 }
             }
         }
@@ -164,8 +170,12 @@ fun DetailScreen(
             item(key = "unreleased") {
                 PaddedSection {
                     InfoCard(
-                        title = "该影片尚未上映",
-                        message = "未上映影片不提供片源搜索与播放，请等正式上映后再来。",
+                        title = if (state.mediaType == MediaType.TV) {
+                            "该剧集尚未首播"
+                        } else {
+                            "该影片尚未上映"
+                        },
+                        message = "未上映/未首播内容不提供片源搜索与播放，请等正式上线后再来。",
                         tone = InfoTone.Warning
                     )
                 }
@@ -258,21 +268,38 @@ private fun DetailHero(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit
 ) {
-    val title = (state.detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
-    val originalTitle = state.detail?.originalTitle?.trim().orEmpty()
-    val posterPath = state.detail?.posterPath
-    val imagePath = posterPath?.takeIf { it.isNotBlank() } ?: state.detail?.backdropPath
+    val isTv = state.mediaType == MediaType.TV
+    val movie = state.detail
+    val tv = state.tvDetail
+    val title = (if (isTv) tv?.name else movie?.title)
+        ?: state.movieTitle
+    val normalizedTitle = title.trim().ifBlank { "未命名影片" }
+    val originalTitle = (if (isTv) tv?.originalName else movie?.originalTitle)
+        .orEmpty()
+        .trim()
+    val posterPath = if (isTv) tv?.posterPath else movie?.posterPath
+    val backdropPath = if (isTv) tv?.backdropPath else movie?.backdropPath
+    val imagePath = posterPath?.takeIf { it.isNotBlank() } ?: backdropPath
     val usingPoster = !posterPath.isNullOrBlank()
     val background = MaterialTheme.colorScheme.background
     val extraColors = LocalCinemaColors.current
 
     val tags = buildList {
         state.movieYear?.let { add(it.toString()) }
-        state.detail?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
-        state.detail?.genres
-            ?.map { it.name.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.forEach { add(it) }
+        if (isTv) {
+            tv?.seasonEpisodeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+            tv?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+            tv?.genres
+                ?.map { it.name.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.forEach { add(it) }
+        } else {
+            movie?.runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+            movie?.genres
+                ?.map { it.name.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.forEach { add(it) }
+        }
     }
 
     Box(
@@ -283,7 +310,7 @@ private fun DetailHero(
         RemoteImage(
             path = imagePath,
             baseUrl = if (usingPoster) POSTER_BASE else BACKDROP_BASE,
-            contentDescription = title,
+            contentDescription = normalizedTitle,
             modifier = Modifier.matchParentSize(),
             placeholderIcon = Icons.Outlined.Movie,
             iconSize = 52.dp
@@ -312,7 +339,7 @@ private fun DetailHero(
                 .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 20.dp)
         ) {
             Text(
-                text = title,
+                text = normalizedTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.SemiBold,
@@ -320,7 +347,7 @@ private fun DetailHero(
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (originalTitle.isNotEmpty() && originalTitle != title) {
+            if (originalTitle.isNotEmpty() && originalTitle != normalizedTitle) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = originalTitle,
@@ -409,11 +436,22 @@ private fun DetailMeta(
     onPlay: () -> Unit
 ) {
     val extraColors = LocalCinemaColors.current
-    var overviewExpanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    var overviewExpanded by rememberSaveable(state.mediaType, state.movieId) { mutableStateOf(false) }
 
-    val rating = state.detail?.voteAverage ?: 0.0
-    val voteCount = state.detail?.voteCount ?: 0
-    val overview = state.detail?.overview.orEmpty().trim()
+    val isTv = state.mediaType == MediaType.TV
+    val rating = if (isTv) {
+        state.tvDetail?.voteAverage ?: 0.0
+    } else {
+        state.detail?.voteAverage ?: 0.0
+    }
+    val voteCount = if (isTv) {
+        state.tvDetail?.voteCount ?: 0
+    } else {
+        state.detail?.voteCount ?: 0
+    }
+    val overview = (if (isTv) state.tvDetail?.overview else state.detail?.overview)
+        .orEmpty()
+        .trim()
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -503,7 +541,7 @@ private fun DetailMeta(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = overview.ifBlank { "暂无剧情简介" },
+            text = overview.ifBlank { if (isTv) "暂无剧集简介" else "暂无剧情简介" },
             style = MaterialTheme.typography.bodyMedium,
             color = if (overview.isBlank()) {
                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -546,7 +584,7 @@ private fun CastSection(
     state: DetailUiState,
     onRetry: () -> Unit
 ) {
-    var castPage by rememberSaveable(state.movieId) { mutableStateOf(0) }
+    var castPage by rememberSaveable(state.mediaType, state.movieId) { mutableStateOf(0) }
     val cast = state.castMembers.take(MAX_CAST_COUNT)
     val pageCount = if (cast.isEmpty()) {
         0
@@ -671,28 +709,30 @@ private fun CastCard(member: TmdbCastMember) {
     }
 }
 
-/* ------------------------------ 导演 ------------------------------ */
+/* ------------------------------ 导演 / 主创 ------------------------------ */
 
 @Composable
 private fun DirectorSection(
     state: DetailUiState,
     onRetry: () -> Unit
 ) {
-    val directors = state.directors
+    val isTv = state.mediaType == MediaType.TV
+    val people = if (isTv) state.tvCreators else state.directors
+    val loading = state.isLoadingCredits || (isTv && state.isLoadingDetail)
     val hasCreditsError = state.creditsError != null
 
-    if (directors.isEmpty() && !state.isLoadingCredits && !hasCreditsError) return
+    if (people.isEmpty() && !loading && !hasCreditsError) return
 
-    var expanded by rememberSaveable(state.movieId) { mutableStateOf(false) }
+    var expanded by rememberSaveable(state.mediaType, state.movieId) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SectionTitle("导演")
+            SectionTitle(if (isTv) "主创" else "导演")
             Spacer(modifier = Modifier.weight(1f))
-            if (directors.size > 1) {
+            if (people.size > 1) {
                 IconButton(
                     onClick = { expanded = !expanded },
                     modifier = Modifier.size(40.dp)
@@ -703,7 +743,7 @@ private fun DirectorSection(
                         } else {
                             Icons.Outlined.ExpandMore
                         },
-                        contentDescription = if (expanded) "收起导演" else "展开全部导演",
+                        contentDescription = if (expanded) "收起" else "展开全部",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -714,26 +754,31 @@ private fun DirectorSection(
         Spacer(modifier = Modifier.height(8.dp))
 
         when {
-            state.isLoadingCredits && directors.isEmpty() -> {
-                SectionLoading("正在加载导演信息…")
+            loading && people.isEmpty() -> {
+                SectionLoading(if (isTv) "正在加载主创信息…" else "正在加载导演信息…")
             }
 
-            hasCreditsError && directors.isEmpty() -> {
+            hasCreditsError && people.isEmpty() -> {
                 SectionError(
-                    message = "导演信息加载失败：${state.creditsError.orEmpty()}",
+                    message = if (isTv) {
+                        "主创信息加载失败：${state.creditsError.orEmpty()}"
+                    } else {
+                        "导演信息加载失败：${state.creditsError.orEmpty()}"
+                    },
                     onRetry = onRetry
                 )
             }
 
-            directors.isEmpty() -> Unit
+            people.isEmpty() -> Unit
 
             else -> {
-                val visible = if (expanded) directors else listOf(directors.first())
+                val visible = if (expanded) people else listOf(people.first())
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    visible.forEach { director ->
+                    visible.forEach { person ->
                         DirectorRow(
-                            director = director,
-                            detailed = expanded || directors.size == 1
+                            director = person,
+                            detailed = if (isTv) true else expanded || people.size == 1,
+                            fallbackRole = if (isTv) "主创" else ""
                         )
                     }
                 }
@@ -745,7 +790,8 @@ private fun DirectorSection(
 @Composable
 private fun DirectorRow(
     director: TmdbCrewMember,
-    detailed: Boolean
+    detailed: Boolean,
+    fallbackRole: String = ""
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -764,7 +810,7 @@ private fun DirectorRow(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = director.name.ifBlank { "未知导演" },
+                text = director.name.ifBlank { if (fallbackRole.isNotBlank()) "未知$fallbackRole" else "未知导演" },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -776,9 +822,10 @@ private fun DirectorRow(
                     .filter { it.isNotEmpty() }
                     .distinct()
                     .joinToString(" · ")
-                if (info.isNotEmpty()) {
+                val display = info.ifBlank { fallbackRole }
+                if (display.isNotBlank()) {
                     Text(
-                        text = info,
+                        text = display,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
