@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -119,6 +120,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
 
+private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private val PlayerAccent = Color(0xFFE8B66B)
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
@@ -546,7 +548,6 @@ private fun PlayerPane(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val request = session.request
     val playUrl = session.playUrl
     val exoPlayer = session.player
@@ -1821,7 +1822,7 @@ private fun SimilarMovieCard(
                 .fillMaxWidth()
                 .aspectRatio(9f / 16f)
                 .clip(RoundedCornerShape(10.dp)),
-            placeholderIcon = androidx.compose.material.icons.Icons.Outlined.Movie,
+            placeholderIcon = Icons.Outlined.Movie,
             iconSize = 28.dp
         )
 
