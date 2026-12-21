@@ -112,11 +112,6 @@ private fun AppRoot(viewModel: MainViewModel) {
                     viewModel.requestAutoPlayForCurrentMovie()
                     detailFromPlayer = false
                     screen = AppScreen.PLAYER
-                },
-                onPlayEpisode = { sourceIndex, episodeIndex ->
-                    viewModel.playEpisode(sourceIndex, episodeIndex)
-                    detailFromPlayer = false
-                    screen = AppScreen.PLAYER
                 }
             )
         }
