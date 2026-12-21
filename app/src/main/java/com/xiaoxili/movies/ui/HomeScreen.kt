@@ -1,6 +1,8 @@
 package com.xiaoxili.movies.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,13 +18,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudOff
@@ -32,20 +38,16 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +62,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,15 +71,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.xiaoxili.movies.HomeSection
 import com.xiaoxili.movies.HomeTab
-import com.xiaoxili.movies.HomeUiState
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.MovieFilter
 import com.xiaoxili.movies.data.TmdbMovieSummary
+import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
+
+private data class PosterCardData(
+    val key: String,
+    val title: String,
+    val posterPath: String?,
+    val yearText: String,
+    val rating: Double,
+    val onClick: () -> Unit
+)
 
 @Composable
 fun HomeScreen(
@@ -84,64 +99,108 @@ fun HomeScreen(
     onMovieClick: (TmdbMovieSummary) -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val state by viewModel.homeState.collectAsState()
+    val homeState by viewModel.homeState.collectAsState()
+    val tvState by viewModel.tvState.collectAsState()
+    val section by viewModel.homeSection.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val context = LocalContext.current
+
     var query by rememberSaveable { mutableStateOf("") }
     var filterExpanded by rememberSaveable { mutableStateOf(false) }
-    // 版本或首页身份变化时重建网格状态，并从 ViewModel 当前保存的位置开始。
-    val gridState = key(state.homeScrollResetVersion, state.tab, state.filter) {
+
+    val movieGridState = key(
+        homeState.homeScrollResetVersion,
+        homeState.tab,
+        homeState.filter
+    ) {
         rememberLazyGridState(
-            initialFirstVisibleItemIndex = state.homeScrollIndex,
-            initialFirstVisibleItemScrollOffset = state.homeScrollOffset
+            initialFirstVisibleItemIndex = homeState.homeScrollIndex,
+            initialFirstVisibleItemScrollOffset = homeState.homeScrollOffset
         )
     }
 
-    // 只在离开页面或身份变化时保存，不在滚动过程中持续写 StateFlow。
-    DisposableEffect(gridState, state.tab, state.filter, state.homeScrollResetVersion) {
-        val tab = state.tab
-        val filter = state.filter
-        val resetVersion = state.homeScrollResetVersion
+    DisposableEffect(
+        movieGridState,
+        homeState.tab,
+        homeState.filter,
+        homeState.homeScrollResetVersion
+    ) {
+        val tab = homeState.tab
+        val filter = homeState.filter
+        val resetVersion = homeState.homeScrollResetVersion
         onDispose {
             viewModel.saveHomeScrollPosition(
                 tab = tab,
                 filter = filter,
                 resetVersion = resetVersion,
-                index = gridState.firstVisibleItemIndex,
-                offset = gridState.firstVisibleItemScrollOffset
+                index = movieGridState.firstVisibleItemIndex,
+                offset = movieGridState.firstVisibleItemScrollOffset
             )
         }
     }
 
-    val filteredMovies = remember(state.movies, query) {
-        val keyword = query.trim()
-        if (keyword.isEmpty()) {
-            state.movies
-        } else {
-            state.movies.filter { movie ->
-                movie.title.contains(keyword, ignoreCase = true) ||
-                    movie.originalTitle.contains(keyword, ignoreCase = true)
-            }
-        }
+    val tvGridState = key(tvState.tab, tvState.filter) {
+        rememberLazyGridState()
     }
 
-    val activeFilterCount = listOfNotNull(
-        state.filter.genreId,
-        state.filter.year,
-        state.filter.region
-    ).size
+    val activeGridState: LazyGridState = if (section == HomeSection.MOVIE) {
+        movieGridState
+    } else {
+        tvGridState
+    }
 
-    // 接近底部时自动加载下一页；ViewModel 内部已做重复请求保护。
-    LaunchedEffect(gridState) {
+    LaunchedEffect(section, activeGridState) {
+        if (section != HomeSection.MOVIE && section != HomeSection.TV) return@LaunchedEffect
         snapshotFlow {
-            val layout = gridState.layoutInfo
+            val layout = activeGridState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             lastVisible to layout.totalItemsCount
         }
             .distinctUntilChanged()
             .collect { (lastVisible, total) ->
                 if (total > 0 && lastVisible >= total - 4) {
-                    viewModel.loadMore()
+                    if (section == HomeSection.MOVIE) {
+                        viewModel.loadMore()
+                    } else {
+                        viewModel.loadMoreTv()
+                    }
                 }
             }
+    }
+
+    val filteredMovies = remember(homeState.movies, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            homeState.movies
+        } else {
+            homeState.movies.filter { movie ->
+                movie.title.contains(keyword, ignoreCase = true) ||
+                    movie.originalTitle.contains(keyword, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredShows = remember(tvState.shows, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            tvState.shows
+        } else {
+            tvState.shows.filter { show ->
+                show.name.contains(keyword, ignoreCase = true) ||
+                    show.originalName.contains(keyword, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredHistory = remember(history, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            history
+        } else {
+            history.filter { item ->
+                item.title.contains(keyword, ignoreCase = true)
+            }
+        }
     }
 
     Box(
@@ -149,126 +208,181 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 104.dp),
-            state = gridState,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                HomeHeader(
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+            ) {
+                TopSearchRow(
                     query = query,
                     onQueryChange = { query = it },
-                    tab = state.tab,
-                    onTabSelect = viewModel::selectTab,
-                    filter = state.filter,
-                    activeFilterCount = activeFilterCount,
-                    filterExpanded = filterExpanded,
-                    onToggleFilter = { filterExpanded = !filterExpanded },
-                    onGenreSelect = viewModel::setGenre,
-                    onYearSelect = viewModel::setYear,
-                    onRegionSelect = viewModel::setRegion,
-                    onResetFilter = viewModel::resetFilter,
-                    onOpenSettings = onOpenSettings,
-                    genreOptions = viewModel.genreOptions.map { it.label to it.id },
-                    yearOptions = viewModel.yearOptions,
-                    regionOptions = viewModel.regionOptions.map { it.label to it.code }
+                    onOpenSettings = onOpenSettings
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                PrimaryNav(
+                    section = section,
+                    onSelect = viewModel::selectHomeSection
+                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            if (state.error != null && state.movies.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    InlineErrorBanner(
-                        message = state.error.orEmpty(),
-                        onRetry = viewModel::refreshHome
-                    )
-                }
-            }
-
-            when {
-                state.isLoading && state.movies.isEmpty() -> {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        LoadingBlock("正在加载影片…")
-                    }
-                }
-
-                state.error != null && state.movies.isEmpty() -> {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ErrorBlock(
-                            message = state.error.orEmpty(),
-                            onRetry = viewModel::refreshHome
-                        )
-                    }
-                }
-
-                filteredMovies.isEmpty() -> {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyBlock(
-                            if (query.isBlank()) "暂无内容，换个榜单或筛选条件试试" else "没有找到「$query」相关影片"
-                        )
-                    }
-                }
-
-                else -> {
-                    items(filteredMovies, key = { it.id }) { movie ->
-                        MoviePosterCard(
-                            movie = movie,
+            when (section) {
+                HomeSection.MOVIE -> {
+                    val cards = filteredMovies.map { movie ->
+                        PosterCardData(
+                            key = "movie-${movie.id}",
+                            title = movie.title
+                                .ifBlank { movie.originalTitle }
+                                .ifBlank { "未命名影片" },
+                            posterPath = movie.posterPath,
+                            yearText = movie.releaseYear?.toString() ?: "未知",
+                            rating = movie.voteAverage,
                             onClick = { onMovieClick(movie) }
                         )
                     }
+                    val filterCount = listOfNotNull(
+                        homeState.filter.genreId,
+                        homeState.filter.year,
+                        homeState.filter.region
+                    ).size
 
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        GridFooter(state = state)
+                    MediaGridSection(
+                        gridState = movieGridState,
+                        tab = homeState.tab,
+                        onTabSelect = viewModel::selectTab,
+                        filter = homeState.filter,
+                        genreOptions = viewModel.genreOptions.map { it.label to it.id },
+                        yearOptions = viewModel.yearOptions,
+                        regionOptions = viewModel.regionOptions.map { it.label to it.code },
+                        activeFilterCount = filterCount,
+                        filterExpanded = filterExpanded,
+                        onToggleFilter = { filterExpanded = !filterExpanded },
+                        onGenreSelect = viewModel::setGenre,
+                        onYearSelect = viewModel::setYear,
+                        onRegionSelect = viewModel::setRegion,
+                        onResetFilter = viewModel::resetFilter,
+                        cards = cards,
+                        isLoading = homeState.isLoading,
+                        isLoadingMore = homeState.isLoadingMore,
+                        endReached = homeState.endReached,
+                        error = homeState.error,
+                        onRetry = viewModel::refreshHome,
+                        query = query,
+                        emptyLabel = "暂无内容，换个榜单或筛选条件试试",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+
+                HomeSection.TV -> {
+                    val cards = filteredShows.map { show ->
+                        PosterCardData(
+                            key = "tv-${show.id}",
+                            title = show.name
+                                .ifBlank { show.originalName }
+                                .ifBlank { "未命名剧集" },
+                            posterPath = show.posterPath,
+                            yearText = show.releaseYear?.toString() ?: "未知",
+                            rating = show.voteAverage,
+                            onClick = {
+                                Toast.makeText(
+                                    context,
+                                    "电视剧详情暂未开放",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
                     }
+                    val filterCount = listOfNotNull(
+                        tvState.filter.genreId,
+                        tvState.filter.year,
+                        tvState.filter.region
+                    ).size
+
+                    MediaGridSection(
+                        gridState = tvGridState,
+                        tab = tvState.tab,
+                        onTabSelect = viewModel::selectTvTab,
+                        filter = tvState.filter,
+                        genreOptions = viewModel.tvGenreOptions.map { it.label to it.id },
+                        yearOptions = viewModel.yearOptions,
+                        regionOptions = viewModel.regionOptions.map { it.label to it.code },
+                        activeFilterCount = filterCount,
+                        filterExpanded = filterExpanded,
+                        onToggleFilter = { filterExpanded = !filterExpanded },
+                        onGenreSelect = viewModel::setTvGenre,
+                        onYearSelect = viewModel::setTvYear,
+                        onRegionSelect = viewModel::setTvRegion,
+                        onResetFilter = viewModel::resetTvFilter,
+                        cards = cards,
+                        isLoading = tvState.isLoading,
+                        isLoadingMore = tvState.isLoadingMore,
+                        endReached = tvState.endReached,
+                        error = tvState.error,
+                        onRetry = viewModel::refreshTv,
+                        query = query,
+                        emptyLabel = "暂无剧集，换个榜单或筛选条件试试",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+
+                HomeSection.FAVORITES -> {
+                    FavoritesPlaceholder(
+                        onGoMovies = { viewModel.selectHomeSection(HomeSection.MOVIE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+
+                HomeSection.HISTORY -> {
+                    HistoryContent(
+                        history = filteredHistory,
+                        query = query,
+                        onMovieClick = onMovieClick,
+                        onClear = viewModel::clearHistory,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
                 }
             }
         }
     }
 }
 
-/* ------------------------------ 头部 ------------------------------ */
+/* ------------------------------ 顶部搜索与一级导航 ------------------------------ */
 
 @Composable
-private fun HomeHeader(
+private fun TopSearchRow(
     query: String,
     onQueryChange: (String) -> Unit,
-    tab: HomeTab,
-    onTabSelect: (HomeTab) -> Unit,
-    filter: MovieFilter,
-    activeFilterCount: Int,
-    filterExpanded: Boolean,
-    onToggleFilter: () -> Unit,
-    onGenreSelect: (Int?) -> Unit,
-    onYearSelect: (Int?) -> Unit,
-    onRegionSelect: (String?) -> Unit,
-    onResetFilter: () -> Unit,
-    onOpenSettings: () -> Unit,
-    genreOptions: List<Pair<String, Int?>>,
-    yearOptions: List<Int>,
-    regionOptions: List<Pair<String, String?>>
+    onOpenSettings: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "小西里影视",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "只收录已上映影片 · 选片后再聚合找片源",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SearchField(
+            query = query,
+            onQueryChange = onQueryChange,
+            modifier = Modifier.weight(1f)
+        )
 
-            IconButton(onClick = onOpenSettings) {
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Surface(
+            onClick = onOpenSettings,
+            modifier = Modifier.size(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = "设置",
@@ -276,138 +390,364 @@ private fun HomeHeader(
                 )
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = "在本页影片中搜索片名",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Outlined.Clear,
-                        contentDescription = "清空搜索",
-                        modifier = Modifier.clickable { onQueryChange("") },
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            shape = RoundedCornerShape(18.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant
-            )
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeTab.entries.forEach { item ->
-                FilterChip(
-                    selected = tab == item,
-                    onClick = { onTabSelect(item) },
-                    label = {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
+@Composable
+private fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AssistChip(
-                onClick = onToggleFilter,
-                label = {
-                    Text(
-                        text = if (activeFilterCount > 0) "筛选 · $activeFilterCount" else "筛选",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    Icon(
-                        imageVector = if (filterExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                shape = RoundedCornerShape(20.dp)
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            val summary = buildFilterSummary(filter, genreOptions, regionOptions)
-            if (summary.isNotBlank()) {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "搜索片名",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth()
                 )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
             }
 
-            if (activeFilterCount > 0) {
-                TextButton(onClick = onResetFilter) {
-                    Text("重置", style = MaterialTheme.typography.labelMedium)
+            if (query.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Outlined.Clear,
+                    contentDescription = "清空搜索",
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { onQueryChange("") },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryNav(
+    section: HomeSection,
+    onSelect: (HomeSection) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HomeSection.entries.forEach { item ->
+            val selected = section == item
+            Surface(
+                onClick = { onSelect(item) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                contentColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
                 }
             }
         }
+    }
+}
 
-        AnimatedVisibility(visible = filterExpanded) {
-            FilterPanel(
-                filter = filter,
-                genreOptions = genreOptions,
-                yearOptions = yearOptions,
-                regionOptions = regionOptions,
-                onGenreSelect = onGenreSelect,
-                onYearSelect = onYearSelect,
-                onRegionSelect = onRegionSelect
-            )
+/* ------------------------------ 电影/电视剧内容区 ------------------------------ */
+
+@Composable
+private fun MediaGridSection(
+    gridState: LazyGridState,
+    tab: HomeTab,
+    onTabSelect: (HomeTab) -> Unit,
+    filter: MovieFilter,
+    genreOptions: List<Pair<String, Int?>>,
+    yearOptions: List<Int>,
+    regionOptions: List<Pair<String, String?>>,
+    activeFilterCount: Int,
+    filterExpanded: Boolean,
+    onToggleFilter: () -> Unit,
+    onGenreSelect: (Int?) -> Unit,
+    onYearSelect: (Int?) -> Unit,
+    onRegionSelect: (String?) -> Unit,
+    onResetFilter: () -> Unit,
+    cards: List<PosterCardData>,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    endReached: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    query: String,
+    emptyLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val summary = buildFilterSummary(filter, genreOptions, regionOptions)
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        state = gridState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SecondaryTabs(
+                    tab = tab,
+                    onTabSelect = onTabSelect
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FilterRow(
+                    activeFilterCount = activeFilterCount,
+                    filterExpanded = filterExpanded,
+                    onToggleFilter = onToggleFilter,
+                    summary = summary,
+                    onResetFilter = onResetFilter
+                )
+                AnimatedVisibility(visible = filterExpanded) {
+                    FilterPanel(
+                        filter = filter,
+                        genreOptions = genreOptions,
+                        yearOptions = yearOptions,
+                        regionOptions = regionOptions,
+                        onGenreSelect = onGenreSelect,
+                        onYearSelect = onYearSelect,
+                        onRegionSelect = onRegionSelect
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(4.dp))
+        if (error != null && cards.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                InlineErrorBanner(
+                    message = error,
+                    onRetry = onRetry
+                )
+            }
+        }
+
+        when {
+            isLoading && cards.isEmpty() -> {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    HomeSkeletonGrid()
+                }
+            }
+
+            error != null && cards.isEmpty() -> {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ErrorBlock(
+                        message = error,
+                        onRetry = onRetry
+                    )
+                }
+            }
+
+            cards.isEmpty() -> {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyBlock(
+                        if (query.isBlank()) {
+                            emptyLabel
+                        } else {
+                            "没有找到「$query」相关影片"
+                        }
+                    )
+                }
+            }
+
+            else -> {
+                gridItems(cards, key = { it.key }) { card ->
+                    PosterCard(card = card)
+                }
+
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    GridFooter(
+                        isLoadingMore = isLoadingMore,
+                        endReached = endReached
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondaryTabs(
+    tab: HomeTab,
+    onTabSelect: (HomeTab) -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HomeTab.entries.forEach { item ->
+            val selected = tab == item
+            Surface(
+                onClick = { onTabSelect(item) },
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                contentColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(
+    activeFilterCount: Int,
+    filterExpanded: Boolean,
+    onToggleFilter: () -> Unit,
+    summary: String,
+    onResetFilter: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onToggleFilter,
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (activeFilterCount > 0) "筛选 $activeFilterCount" else "筛选",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = if (filterExpanded) {
+                        Icons.Outlined.ExpandLess
+                    } else {
+                        Icons.Outlined.ExpandMore
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        if (summary.isNotBlank()) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+
+        if (activeFilterCount > 0) {
+            TextButton(
+                onClick = onResetFilter,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text("重置", style = MaterialTheme.typography.labelSmall)
+            }
+        }
     }
 }
 
@@ -427,14 +767,13 @@ private fun FilterPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            genreOptions.forEach { (label, value) ->
-                item(key = "genre-$label") {
-                    SelectableChip(
-                        label = label,
-                        selected = filter.genreId == value,
-                        onClick = { onGenreSelect(value) }
-                    )
-                }
+            items(genreOptions.size, key = { "genre-$it" }) { index ->
+                val (label, value) = genreOptions[index]
+                SelectableChip(
+                    label = label,
+                    selected = filter.genreId == value,
+                    onClick = { onGenreSelect(value) }
+                )
             }
         }
 
@@ -451,14 +790,13 @@ private fun FilterPanel(
                     onClick = { onYearSelect(null) }
                 )
             }
-            yearOptions.forEach { year ->
-                item(key = "year-$year") {
-                    SelectableChip(
-                        label = year.toString(),
-                        selected = filter.year == year,
-                        onClick = { onYearSelect(year) }
-                    )
-                }
+            items(yearOptions.size, key = { "year-${yearOptions[it]}" }) { index ->
+                val year = yearOptions[index]
+                SelectableChip(
+                    label = year.toString(),
+                    selected = filter.year == year,
+                    onClick = { onYearSelect(year) }
+                )
             }
         }
 
@@ -468,14 +806,13 @@ private fun FilterPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            regionOptions.forEach { (label, code) ->
-                item(key = "region-$label") {
-                    SelectableChip(
-                        label = label,
-                        selected = filter.region == code,
-                        onClick = { onRegionSelect(code) }
-                    )
-                }
+            items(regionOptions.size, key = { "region-$it" }) { index ->
+                val (label, code) = regionOptions[index]
+                SelectableChip(
+                    label = label,
+                    selected = filter.region == code,
+                    onClick = { onRegionSelect(code) }
+                )
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -502,9 +839,9 @@ private fun SelectableChip(
         selected = selected,
         onClick = onClick,
         label = {
-            Text(text = label, style = MaterialTheme.typography.labelMedium)
+            Text(text = label, style = MaterialTheme.typography.labelSmall)
         },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -532,22 +869,14 @@ private fun buildFilterSummary(
 /* ------------------------------ 海报卡片 ------------------------------ */
 
 @Composable
-private fun MoviePosterCard(
-    movie: TmdbMovieSummary,
-    onClick: () -> Unit
-) {
+private fun PosterCard(card: PosterCardData) {
     val extraColors = LocalCinemaColors.current
-    val posterUrl = remember(movie.posterPath) {
-        movie.posterPath
-            ?.takeIf { it.isNotBlank() }
-            ?.let { if (it.startsWith("/")) "$POSTER_BASE$it" else "$POSTER_BASE/$it" }
-    }
+    val url = remember(card.posterPath) { posterUrl(card.posterPath) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(onClick = card.onClick)
     ) {
         Box(
             modifier = Modifier
@@ -558,83 +887,107 @@ private fun MoviePosterCard(
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data(posterUrl)
+                    .data(url)
                     .crossfade(true)
                     .build(),
-                contentDescription = movie.title,
+                contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 placeholder = ColorPainter(extraColors.posterPlaceholder),
                 error = ColorPainter(extraColors.posterPlaceholder)
             )
-
-            if (movie.voteAverage > 0.0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(extraColors.ratingBackground)
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
-                        modifier = Modifier.size(12.dp),
-                        tint = extraColors.rating
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text(
-                        text = String.format(Locale.US, "%.1f", movie.voteAverage),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extraColors.rating,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = movie.title.ifBlank { movie.originalTitle },
+            text = card.title,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        Text(
-            text = movie.releaseYear?.let { "$it" } ?: "年份未知",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = card.yearText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            if (card.rating > 0.0) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = extraColors.rating
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = String.format(Locale.US, "%.1f", card.rating),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
-/* ------------------------------ 状态块 ------------------------------ */
+/* ------------------------------ 加载、空态与错误 ------------------------------ */
 
 @Composable
-private fun LoadingBlock(text: String) {
+private fun HomeSkeletonGrid() {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        CircularProgressIndicator(
-            color = MaterialTheme.colorScheme.primary,
-            strokeWidth = 3.dp
+        repeat(3) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                repeat(2) {
+                    SkeletonCard(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonCard(modifier: Modifier = Modifier) {
+    val placeholder = MaterialTheme.colorScheme.surfaceContainer
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(placeholder)
         )
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.82f)
+                .height(14.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(placeholder)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.45f)
+                .height(12.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(placeholder)
         )
     }
 }
@@ -647,7 +1000,7 @@ private fun ErrorBlock(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp),
+            .padding(top = 16.dp),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.errorContainer
     ) {
@@ -726,7 +1079,10 @@ private fun EmptyBlock(message: String) {
 }
 
 @Composable
-private fun GridFooter(state: HomeUiState) {
+private fun GridFooter(
+    isLoadingMore: Boolean,
+    endReached: Boolean
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -735,7 +1091,7 @@ private fun GridFooter(state: HomeUiState) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         when {
-            state.isLoadingMore -> {
+            isLoadingMore -> {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
@@ -749,7 +1105,7 @@ private fun GridFooter(state: HomeUiState) {
                 )
             }
 
-            state.endReached -> {
+            endReached -> {
                 Text(
                     text = "已经到底了",
                     style = MaterialTheme.typography.bodySmall,
@@ -766,4 +1122,227 @@ private fun GridFooter(state: HomeUiState) {
             }
         }
     }
+}
+
+/* ------------------------------ 收藏占位 ------------------------------ */
+
+@Composable
+private fun FavoritesPlaceholder(
+    onGoMovies: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(24.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    tint = LocalCinemaColors.current.rating
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "收藏功能已预留",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "后续版本可在这里管理收藏影片",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = onGoMovies) {
+                    Text("去电影页看看")
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------ 观看历史 ------------------------------ */
+
+@Composable
+private fun HistoryContent(
+    history: List<WatchHistoryItem>,
+    query: String,
+    onMovieClick: (TmdbMovieSummary) -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "观看历史",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (history.isNotEmpty()) {
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("清空", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        if (history.isEmpty()) {
+            EmptyBlock(
+                if (query.isBlank()) "暂无观看历史" else "没有找到「$query」相关记录"
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                lazyItems(
+                    items = history,
+                    key = { "${it.movieId}-${it.watchedAt}" }
+                ) { item ->
+                    HistoryRow(
+                        item = item,
+                        onClick = {
+                            val summary = TmdbMovieSummary(
+                                id = item.movieId,
+                                title = item.title,
+                                posterPath = item.posterPath,
+                                releaseDate = item.year?.let { "$it-01-01" } ?: "",
+                                voteAverage = item.voteAverage,
+                                voteCount = 1
+                            )
+                            onMovieClick(summary)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    item: WatchHistoryItem,
+    onClick: () -> Unit
+) {
+    val extraColors = LocalCinemaColors.current
+    val url = remember(item.posterPath) { posterUrl(item.posterPath) }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 52.dp, height = 78.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(extraColors.posterPlaceholder)
+            ) {
+                if (url != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(url)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        placeholder = ColorPainter(extraColors.posterPlaceholder),
+                        error = ColorPainter(extraColors.posterPlaceholder)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title.ifBlank { "未命名影片" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = item.year?.toString() ?: "未知",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (item.voteAverage > 0.0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = extraColors.rating
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = String.format(Locale.US, "%.1f", item.voteAverage),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (item.watchedAt > 0L) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = formatHistoryTime(item.watchedAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatHistoryTime(ms: Long): String {
+    if (ms <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+    }.getOrDefault("")
+}
+
+/* ------------------------------ 图片工具 ------------------------------ */
+
+private fun posterUrl(path: String?): String? {
+    if (path.isNullOrBlank()) return null
+    return if (path.startsWith("/")) "$POSTER_BASE$path" else "$POSTER_BASE/$path"
 }
