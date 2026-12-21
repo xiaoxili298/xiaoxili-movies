@@ -13,6 +13,8 @@ import com.xiaoxili.movies.data.CmsApi
 import com.xiaoxili.movies.data.CmsException
 import com.xiaoxili.movies.data.CmsMatch
 import com.xiaoxili.movies.data.CmsSearchResult
+import com.xiaoxili.movies.data.FavoriteItem
+import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.PlaySource
 import com.xiaoxili.movies.data.TmdbApi
 import com.xiaoxili.movies.data.TmdbCastMember
@@ -123,7 +125,8 @@ data class DetailUiState(
     val selectedSourceIndex: Int = 0,
     val selectedEpisodeIndex: Int = 0,
     val detailScrollIndex: Int = 0,
-    val detailScrollOffset: Int = 0
+    val detailScrollOffset: Int = 0,
+    val isFavorite: Boolean = false
 ) {
     val matches: List<CmsMatch>
         get() = cmsResult?.matches.orEmpty()
@@ -193,6 +196,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _tvState = MutableStateFlow(TvHomeUiState())
     val tvState: StateFlow<TvHomeUiState> = _tvState.asStateFlow()
+
+    private val _favorites = MutableStateFlow<List<FavoriteItem>>(emptyList())
+    val favorites: StateFlow<List<FavoriteItem>> = _favorites.asStateFlow()
 
     private val _history = MutableStateFlow<List<WatchHistoryItem>>(emptyList())
     val history: StateFlow<List<WatchHistoryItem>> = _history.asStateFlow()
@@ -291,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        _favorites.value = config.favorites
         _history.value = config.watchHistory
         refreshHome()
     }
@@ -309,6 +316,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (section) {
             HomeSection.HISTORY -> {
                 _history.value = config.watchHistory
+            }
+
+            HomeSection.FAVORITES -> {
+                _favorites.value = config.favorites
             }
 
             HomeSection.TV -> {
@@ -665,7 +676,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         creditsJob?.cancel()
         similarJob?.cancel()
 
-        _detailState.value = previous
+        _detailState.value = previous.copy(
+            isFavorite = previous.movieId?.let {
+                config.isFavorite(MediaType.MOVIE, it)
+            } ?: false
+        )
 
         val movieId = previous.movieId
         if (movieId != null) {
@@ -713,7 +728,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             movieId = movieId,
             movieTitle = fallbackTitle,
             movieYear = fallbackYear,
-            isLoadingDetail = true
+            isLoadingDetail = true,
+            isFavorite = config.isFavorite(MediaType.MOVIE, movieId)
         )
 
         detailJob = viewModelScope.launch {
@@ -733,18 +749,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     movieTitle = title,
                     movieYear = year,
                     isLoadingDetail = false,
-                    detailError = null
-                )
-
-                recordHistory(
-                    WatchHistoryItem(
-                        movieId = movieId,
-                        title = title.ifBlank { "未命名影片" },
-                        posterPath = detail.posterPath,
-                        year = year,
-                        voteAverage = detail.voteAverage,
-                        watchedAt = System.currentTimeMillis()
-                    )
+                    detailError = null,
+                    isFavorite = config.isFavorite(MediaType.MOVIE, movieId)
                 )
 
                 if (!detail.isReleasedNow()) {
@@ -776,6 +782,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /* ------------------------------ 收藏 ------------------------------ */
+
+    fun toggleCurrentFavorite() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (movieId <= 0) return
+        val detail = state.detail
+        val title = (detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
+        val item = FavoriteItem(
+            mediaType = MediaType.MOVIE,
+            id = movieId,
+            title = title,
+            posterPath = detail?.posterPath,
+            year = detail?.releaseYear ?: state.movieYear,
+            voteAverage = detail?.voteAverage ?: 0.0,
+            favoritedAt = System.currentTimeMillis()
+        )
+        val nowFavorite = config.toggleFavorite(item)
+        _favorites.value = config.favorites
+        _detailState.value = state.copy(isFavorite = nowFavorite)
+    }
+
+    fun removeFavorite(item: FavoriteItem) {
+        config.removeFavorite(item.mediaType, item.id)
+        _favorites.value = config.favorites
     }
 
     /* ------------------------------ 演职员与相似电影 ------------------------------ */
@@ -966,6 +999,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestAutoPlayForCurrentMovie() {
+        recordCurrentDetailHistory()
         autoPlayMovieId = _detailState.value.movieId
     }
 
@@ -995,6 +1029,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startPlayback(request: PlaybackRequest) {
+        recordCurrentDetailHistory()
         releasePlayerSession()
         autoPlayMovieId = null
 
@@ -1030,9 +1065,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /* ------------------------------ 观看历史 ------------------------------ */
 
+    fun removeHistory(item: WatchHistoryItem) {
+        config.removeWatchHistory(item.mediaType, item.movieId)
+        _history.value = config.watchHistory
+    }
+
     fun clearHistory() {
         config.clearWatchHistory()
         _history.value = emptyList()
+    }
+
+    private fun recordCurrentDetailHistory() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (movieId <= 0) return
+        val detail = state.detail
+        val title = (detail?.title ?: state.movieTitle).trim().ifBlank { "未命名影片" }
+        val item = WatchHistoryItem(
+            mediaType = MediaType.MOVIE,
+            movieId = movieId,
+            title = title,
+            posterPath = detail?.posterPath,
+            year = detail?.releaseYear ?: state.movieYear,
+            voteAverage = detail?.voteAverage ?: 0.0,
+            watchedAt = System.currentTimeMillis()
+        )
+        recordHistory(item)
     }
 
     private fun recordHistory(item: WatchHistoryItem) {
