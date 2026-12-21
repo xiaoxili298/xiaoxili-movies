@@ -27,9 +27,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -62,6 +64,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +78,8 @@ import com.xiaoxili.movies.HomeSection
 import com.xiaoxili.movies.HomeTab
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.MovieFilter
+import com.xiaoxili.movies.data.FavoriteItem
+import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.WatchHistoryItem
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -90,7 +95,8 @@ private data class PosterCardData(
     val posterPath: String?,
     val yearText: String,
     val rating: Double,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val onRemoveFavorite: (() -> Unit)? = null
 )
 
 @Composable
@@ -102,6 +108,7 @@ fun HomeScreen(
     val homeState by viewModel.homeState.collectAsState()
     val tvState by viewModel.tvState.collectAsState()
     val section by viewModel.homeSection.collectAsState()
+    val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.history.collectAsState()
     val context = LocalContext.current
 
@@ -188,6 +195,17 @@ fun HomeScreen(
             tvState.shows.filter { show ->
                 show.name.contains(keyword, ignoreCase = true) ||
                     show.originalName.contains(keyword, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredFavorites = remember(favorites, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            favorites
+        } else {
+            favorites.filter { item ->
+                item.title.contains(keyword, ignoreCase = true)
             }
         }
     }
@@ -331,7 +349,21 @@ fun HomeScreen(
                 }
 
                 HomeSection.FAVORITES -> {
-                    FavoritesPlaceholder(
+                    FavoritesContent(
+                        favorites = filteredFavorites,
+                        query = query,
+                        onFavoriteClick = { fav ->
+                            if (fav.mediaType == MediaType.MOVIE) {
+                                onMovieClick(fav.toMovieSummary())
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "电视剧详情暂未开放",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onRemoveFavorite = viewModel::removeFavorite,
                         onGoMovies = { viewModel.selectHomeSection(HomeSection.MOVIE) },
                         modifier = Modifier
                             .weight(1f)
@@ -343,7 +375,18 @@ fun HomeScreen(
                     HistoryContent(
                         history = filteredHistory,
                         query = query,
-                        onMovieClick = onMovieClick,
+                        onHistoryClick = { item ->
+                            if (item.mediaType == MediaType.MOVIE) {
+                                onMovieClick(item.toMovieSummary())
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "电视剧详情暂未开放",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onRemoveHistory = viewModel::removeHistory,
                         onClear = viewModel::clearHistory,
                         modifier = Modifier
                             .weight(1f)
@@ -896,6 +939,26 @@ private fun PosterCard(card: PosterCardData) {
                 placeholder = ColorPainter(extraColors.posterPlaceholder),
                 error = ColorPainter(extraColors.posterPlaceholder)
             )
+
+            if (card.onRemoveFavorite != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable(onClick = card.onRemoveFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "取消收藏",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -1124,15 +1187,80 @@ private fun GridFooter(
     }
 }
 
-/* ------------------------------ 收藏占位 ------------------------------ */
+/* ------------------------------ 收藏列表 ------------------------------ */
 
 @Composable
-private fun FavoritesPlaceholder(
+private fun FavoritesContent(
+    favorites: List<FavoriteItem>,
+    query: String,
+    onFavoriteClick: (FavoriteItem) -> Unit,
+    onRemoveFavorite: (FavoriteItem) -> Unit,
     onGoMovies: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "收藏",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (favorites.isNotEmpty()) {
+                Text(
+                    text = "共 ${favorites.size} 部",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (favorites.isEmpty()) {
+            FavoritesEmpty(
+                message = if (query.isBlank()) "暂无收藏影片" else "没有找到「$query」相关收藏",
+                onGoMovies = onGoMovies
+            )
+        } else {
+            val cards = favorites.map { fav ->
+                PosterCardData(
+                    key = "fav-${fav.mediaType}-${fav.id}",
+                    title = fav.title.ifBlank { "未命名影片" },
+                    posterPath = fav.posterPath,
+                    yearText = fav.year?.toString() ?: "未知",
+                    rating = fav.voteAverage,
+                    onClick = { onFavoriteClick(fav) },
+                    onRemoveFavorite = { onRemoveFavorite(fav) }
+                )
+            }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                gridItems(cards, key = { it.key }) { card ->
+                    PosterCard(card = card)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoritesEmpty(
+    message: String,
+    onGoMovies: () -> Unit
+) {
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -1155,13 +1283,13 @@ private fun FavoritesPlaceholder(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "收藏功能已预留",
+                    text = message,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "后续版本可在这里管理收藏影片",
+                    text = "在电影详情页点击右上角星标即可收藏",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1180,7 +1308,8 @@ private fun FavoritesPlaceholder(
 private fun HistoryContent(
     history: List<WatchHistoryItem>,
     query: String,
-    onMovieClick: (TmdbMovieSummary) -> Unit,
+    onHistoryClick: (WatchHistoryItem) -> Unit,
+    onRemoveHistory: (WatchHistoryItem) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1220,21 +1349,12 @@ private fun HistoryContent(
             ) {
                 lazyItems(
                     items = history,
-                    key = { "${it.movieId}-${it.watchedAt}" }
+                    key = { "${it.mediaType}-${it.movieId}-${it.watchedAt}" }
                 ) { item ->
                     HistoryRow(
                         item = item,
-                        onClick = {
-                            val summary = TmdbMovieSummary(
-                                id = item.movieId,
-                                title = item.title,
-                                posterPath = item.posterPath,
-                                releaseDate = item.year?.let { "$it-01-01" } ?: "",
-                                voteAverage = item.voteAverage,
-                                voteCount = 1
-                            )
-                            onMovieClick(summary)
-                        }
+                        onClick = { onHistoryClick(item) },
+                        onRemove = { onRemoveHistory(item) }
                     )
                 }
             }
@@ -1245,7 +1365,8 @@ private fun HistoryContent(
 @Composable
 private fun HistoryRow(
     item: WatchHistoryItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onRemove: () -> Unit
 ) {
     val extraColors = LocalCinemaColors.current
     val url = remember(item.posterPath) { posterUrl(item.posterPath) }
@@ -1329,6 +1450,21 @@ private fun HistoryRow(
                     )
                 }
             }
+
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "删除历史",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -1340,7 +1476,25 @@ private fun formatHistoryTime(ms: Long): String {
     }.getOrDefault("")
 }
 
-/* ------------------------------ 图片工具 ------------------------------ */
+/* ------------------------------ 转换与图片工具 ------------------------------ */
+
+private fun FavoriteItem.toMovieSummary(): TmdbMovieSummary = TmdbMovieSummary(
+    id = id,
+    title = title,
+    posterPath = posterPath,
+    releaseDate = year?.let { "$it-01-01" } ?: "",
+    voteAverage = voteAverage,
+    voteCount = 1
+)
+
+private fun WatchHistoryItem.toMovieSummary(): TmdbMovieSummary = TmdbMovieSummary(
+    id = movieId,
+    title = title,
+    posterPath = posterPath,
+    releaseDate = year?.let { "$it-01-01" } ?: "",
+    voteAverage = voteAverage,
+    voteCount = 1
+)
 
 private fun posterUrl(path: String?): String? {
     if (path.isNullOrBlank()) return null
