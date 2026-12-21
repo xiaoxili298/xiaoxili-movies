@@ -47,6 +47,44 @@ data class TmdbMovieSummary(
 }
 
 @Serializable
+data class TmdbTvSummary(
+    @SerialName("id") val id: Int = 0,
+    @SerialName("name") val name: String = "",
+    @SerialName("original_name") val originalName: String = "",
+    @SerialName("overview") val overview: String = "",
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String = "",
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    @SerialName("vote_count") val voteCount: Int = 0,
+    @SerialName("popularity") val popularity: Double = 0.0,
+    @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+    @SerialName("original_language") val originalLanguage: String = "",
+    @SerialName("adult") val adult: Boolean = false
+) {
+    val releaseYear: Int?
+        get() = firstAirDate.take(4).toIntOrNull()
+
+    val isReleased: Boolean
+        get() {
+            val date = firstAirDate.trim()
+            if (date.length < 10) return false
+            val parsed = parseIsoDate(date) ?: return false
+            return !parsed.after(Date())
+        }
+}
+
+@Serializable
+data class WatchHistoryItem(
+    val movieId: Int = 0,
+    val title: String = "",
+    val posterPath: String? = null,
+    val year: Int? = null,
+    val voteAverage: Double = 0.0,
+    val watchedAt: Long = 0L
+)
+
+@Serializable
 data class TmdbMovieDetail(
     @SerialName("id") val id: Int = 0,
     @SerialName("title") val title: String = "",
