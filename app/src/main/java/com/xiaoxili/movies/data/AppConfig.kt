@@ -7,21 +7,20 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
- * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 观看历史。
- * 真实 Key 与站点域名不写进代码，默认值来自 BuildConfig（local.properties / CI secrets），
- * 用户也可以在设置页覆盖并持久化到 SharedPreferences。
+ * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史。
  */
 class AppConfig private constructor(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val historyJson = Json {
+    private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     private val historySerializer = ListSerializer(WatchHistoryItem.serializer())
+    private val favoritesSerializer = ListSerializer(FavoriteItem.serializer())
 
     /* ---------------------------- TMDB ---------------------------- */
 
@@ -83,26 +82,76 @@ class AppConfig private constructor(context: Context) {
         cmsDomains = cmsDomains.filterNot { it.equals(domain.trim(), ignoreCase = true) }
     }
 
+    /* --------------------------- 收藏 --------------------------- */
+
+    var favorites: List<FavoriteItem>
+        get() {
+            val raw = prefs.getString(KEY_FAVORITES, null) ?: return emptyList()
+            return runCatching {
+                json.decodeFromString(favoritesSerializer, raw)
+            }.getOrDefault(emptyList())
+        }
+        set(value) {
+            prefs.edit().putString(
+                KEY_FAVORITES,
+                json.encodeToString(favoritesSerializer, value)
+            ).apply()
+        }
+
+    fun isFavorite(mediaType: MediaType, id: Int): Boolean {
+        if (id <= 0) return false
+        return favorites.any { it.mediaType == mediaType && it.id == id }
+    }
+
+    /** 返回 true 表示当前已收藏。 */
+    fun toggleFavorite(item: FavoriteItem): Boolean {
+        if (item.id <= 0) return false
+        val current = favorites
+        val exists = current.any { it.mediaType == item.mediaType && it.id == item.id }
+        val next = if (exists) {
+            current.filterNot { it.mediaType == item.mediaType && it.id == item.id }
+        } else {
+            val cleaned = current.filterNot { it.mediaType == item.mediaType && it.id == item.id }
+            listOf(item) + cleaned
+        }
+        favorites = next
+        return !exists
+    }
+
+    fun removeFavorite(mediaType: MediaType, id: Int) {
+        if (id <= 0) return
+        favorites = favorites.filterNot { it.mediaType == mediaType && it.id == id }
+    }
+
     /* --------------------------- 观看历史 --------------------------- */
 
     var watchHistory: List<WatchHistoryItem>
         get() {
             val raw = prefs.getString(KEY_WATCH_HISTORY, null) ?: return emptyList()
             return runCatching {
-                historyJson.decodeFromString(historySerializer, raw)
+                json.decodeFromString(historySerializer, raw)
             }.getOrDefault(emptyList())
         }
         set(value) {
             prefs.edit().putString(
                 KEY_WATCH_HISTORY,
-                historyJson.encodeToString(historySerializer, value)
+                json.encodeToString(historySerializer, value)
             ).apply()
         }
 
     fun addWatchHistory(item: WatchHistoryItem) {
         if (item.movieId <= 0) return
-        val current = watchHistory.filterNot { it.movieId == item.movieId }
+        val current = watchHistory.filterNot {
+            it.mediaType == item.mediaType && it.movieId == item.movieId
+        }
         watchHistory = (listOf(item) + current).take(50)
+    }
+
+    fun removeWatchHistory(mediaType: MediaType, movieId: Int) {
+        if (movieId <= 0) return
+        watchHistory = watchHistory.filterNot {
+            it.mediaType == mediaType && it.movieId == movieId
+        }
     }
 
     fun clearWatchHistory() {
@@ -119,6 +168,7 @@ class AppConfig private constructor(context: Context) {
             .remove(KEY_TMDB_LANGUAGE)
             .remove(KEY_CMS_DOMAINS)
             .remove(KEY_WATCH_HISTORY)
+            .remove(KEY_FAVORITES)
             .apply()
     }
 
@@ -128,7 +178,8 @@ class AppConfig private constructor(context: Context) {
         "tmdbImageBaseUrl" to tmdbImageBaseUrl,
         "tmdbLanguage" to tmdbLanguage,
         "cmsDomains" to cmsDomains.joinToString(","),
-        "historyCount" to watchHistory.size.toString()
+        "historyCount" to watchHistory.size.toString(),
+        "favoriteCount" to favorites.size.toString()
     )
 
     private fun maskKey(key: String): String {
@@ -145,6 +196,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_TMDB_LANGUAGE = "tmdb_language"
         private const val KEY_CMS_DOMAINS = "cms_domains"
         private const val KEY_WATCH_HISTORY = "watch_history"
+        private const val KEY_FAVORITES = "favorites"
 
         private val DEFAULT_TMDB_BASE_URL: String =
             BuildConfig.TMDB_BASE_URL.ifBlank { "https://api.themoviedb.org/3/" }
@@ -164,7 +216,6 @@ class AppConfig private constructor(context: Context) {
             }
         }
 
-        /** 采集站域名清洗：补 https、去尾部斜杠、去重、过滤空值。 */
         fun normalizeDomains(domains: List<String>): List<String> {
             return domains
                 .mapNotNull { raw ->
