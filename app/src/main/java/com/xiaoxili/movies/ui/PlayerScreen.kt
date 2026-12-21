@@ -115,7 +115,9 @@ import com.xiaoxili.movies.DetailUiState
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.PlaybackRequest
 import com.xiaoxili.movies.PlayerSession
+import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbMovieSummary
+import com.xiaoxili.movies.data.TmdbTvSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -137,7 +139,9 @@ fun PlayerScreen(
     val state by viewModel.detailState.collectAsState()
     val session by viewModel.playerSession.collectAsState()
     var playerFullscreen by rememberSaveable { mutableStateOf(false) }
-    val activeSession = session?.takeIf { it.request.movieId == state.movieId }
+    val activeSession = session?.takeIf {
+        it.request.mediaType == state.mediaType && it.request.movieId == state.movieId
+    }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -231,8 +235,10 @@ fun PlayerScreen(
         }
     }
 
-    var cmsSearchRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
-    LaunchedEffect(state.movieId, state.cmsResult, state.isSearchingSources, state.cmsError) {
+    var cmsSearchRequested by rememberSaveable(state.mediaType, state.movieId) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(state.mediaType, state.movieId, state.cmsResult, state.isSearchingSources, state.cmsError) {
         if (
             !cmsSearchRequested &&
             state.cmsResult == null &&
@@ -244,9 +250,12 @@ fun PlayerScreen(
         }
     }
 
-    var similarRequested by rememberSaveable(state.movieId) { mutableStateOf(false) }
-    LaunchedEffect(state.movieId, state.similarMovies, state.isLoadingSimilar, state.similarError) {
+    var similarRequested by rememberSaveable(state.mediaType, state.movieId) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(state.mediaType, state.movieId, state.similarMovies, state.isLoadingSimilar, state.similarError) {
         if (
+            state.mediaType == MediaType.MOVIE &&
             !similarRequested &&
             state.similarMovies.isEmpty() &&
             !state.isLoadingSimilar &&
@@ -257,11 +266,12 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(state.movieId, state.allSources, session) {
+    LaunchedEffect(state.mediaType, state.movieId, state.allSources, session) {
         val movieId = state.movieId ?: return@LaunchedEffect
-        val hasMatchingSession = session?.request?.movieId == movieId
+        val hasMatchingSession = session?.request?.mediaType == state.mediaType &&
+            session.request.movieId == movieId
         if (hasMatchingSession) {
-            viewModel.consumeAutoPlayFor(movieId)
+            viewModel.consumeAutoPlayFor(state.mediaType, movieId)
             return@LaunchedEffect
         }
 
@@ -274,7 +284,7 @@ fun PlayerScreen(
             ?: sources.firstOrNull { it.source.episodes.isNotEmpty() }
             ?: return@LaunchedEffect
 
-        if (!viewModel.consumeAutoPlayFor(movieId)) return@LaunchedEffect
+        if (!viewModel.consumeAutoPlayFor(state.mediaType, movieId)) return@LaunchedEffect
 
         val sourceIndex = sources.indexOf(sourceRef).coerceAtLeast(0)
         val episodes = sourceRef.source.episodes
@@ -327,7 +337,7 @@ fun PlayerScreen(
                 1f to pageBackground
             )
         }
-        val playerListState = remember(state.movieId) { LazyListState() }
+        val playerListState = remember(state.mediaType, state.movieId) { LazyListState() }
 
         if (!playerFullscreen) {
             LazyColumn(
@@ -424,28 +434,50 @@ fun PlayerScreen(
                     }
                 }
 
-                item(key = "similar-movies") {
+                item(key = "similar") {
                     PaddedSection {
-                        SimilarSection(
-                            state = state,
-                            onRetry = viewModel::retrySimilar,
-                            onMovieClick = { movie ->
-                                val sourceMovieId = state.movieId
-                                if (sourceMovieId != null) {
-                                    viewModel.pausePlaybackForNavigation()
-                                    if (playerFullscreen) {
-                                        playerFullscreen = false
+                        if (state.mediaType == MediaType.TV) {
+                            SimilarTvSection(
+                                state = state,
+                                onTvClick = { tv ->
+                                    val sourceTvId = state.movieId
+                                    if (sourceTvId != null) {
+                                        viewModel.pausePlaybackForNavigation()
+                                        if (playerFullscreen) {
+                                            playerFullscreen = false
+                                        }
+                                        viewModel.openSimilarTv(
+                                            sourceTvId = sourceTvId,
+                                            tv = tv,
+                                            scrollIndex = state.detailScrollIndex,
+                                            scrollOffset = state.detailScrollOffset
+                                        )
+                                        onOpenSimilarDetail()
                                     }
-                                    viewModel.openSimilarMovie(
-                                        sourceMovieId = sourceMovieId,
-                                        movie = movie,
-                                        scrollIndex = state.detailScrollIndex,
-                                        scrollOffset = state.detailScrollOffset
-                                    )
-                                    onOpenSimilarDetail()
                                 }
-                            }
-                        )
+                            )
+                        } else {
+                            SimilarSection(
+                                state = state,
+                                onRetry = viewModel::retrySimilar,
+                                onMovieClick = { movie ->
+                                    val sourceMovieId = state.movieId
+                                    if (sourceMovieId != null) {
+                                        viewModel.pausePlaybackForNavigation()
+                                        if (playerFullscreen) {
+                                            playerFullscreen = false
+                                        }
+                                        viewModel.openSimilarMovie(
+                                            sourceMovieId = sourceMovieId,
+                                            movie = movie,
+                                            scrollIndex = state.detailScrollIndex,
+                                            scrollOffset = state.detailScrollOffset
+                                        )
+                                        onOpenSimilarDetail()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1850,6 +1882,106 @@ private fun SimilarMovieCard(
             Text(
                 text = if (movie.voteAverage > 0.0) {
                     String.format(Locale.US, "%.1f", movie.voteAverage)
+                } else {
+                    "暂无评分"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/* ------------------------------ 相似剧集 ------------------------------ */
+
+@Composable
+private fun SimilarTvSection(
+    state: DetailUiState,
+    onTvClick: (TmdbTvSummary) -> Unit
+) {
+    val shows = remember(state.similarTv, state.movieId) {
+        state.similarTv.filter { show ->
+            show.id != state.movieId && show.id > 0 && show.isReleased
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionTitle("相似剧集")
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (shows.isEmpty()) {
+            Text(
+                text = "暂无相似剧集",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                shows.forEachIndexed { index, show ->
+                    item(key = "similar-tv-$index-${show.id}") {
+                        SimilarTvCard(
+                            show = show,
+                            onClick = { onTvClick(show) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimilarTvCard(
+    show: TmdbTvSummary,
+    onClick: () -> Unit
+) {
+    val extraColors = LocalCinemaColors.current
+
+    Column(
+        modifier = Modifier
+            .width(112.dp)
+            .clickable(onClick = onClick)
+    ) {
+        RemoteImage(
+            path = show.posterPath,
+            baseUrl = POSTER_BASE,
+            contentDescription = show.name,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(9f / 16f)
+                .clip(RoundedCornerShape(10.dp)),
+            placeholderIcon = Icons.Outlined.Movie,
+            iconSize = 28.dp
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = show.name.ifBlank { show.originalName }.ifBlank { "未命名剧集" },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = extraColors.rating
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Text(
+                text = if (show.voteAverage > 0.0) {
+                    String.format(Locale.US, "%.1f", show.voteAverage)
                 } else {
                     "暂无评分"
                 },
