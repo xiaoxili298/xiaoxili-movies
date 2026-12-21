@@ -3,9 +3,11 @@ package com.xiaoxili.movies.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.xiaoxili.movies.BuildConfig
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
- * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表。
+ * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 观看历史。
  * 真实 Key 与站点域名不写进代码，默认值来自 BuildConfig（local.properties / CI secrets），
  * 用户也可以在设置页覆盖并持久化到 SharedPreferences。
  */
@@ -13,6 +15,13 @@ class AppConfig private constructor(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val historyJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private val historySerializer = ListSerializer(WatchHistoryItem.serializer())
 
     /* ---------------------------- TMDB ---------------------------- */
 
@@ -53,7 +62,6 @@ class AppConfig private constructor(context: Context) {
 
     /* -------------------------- 采集站域名 -------------------------- */
 
-    /** 纯苹果CMS JSON 采集站基础域名，例如 https://cms.example.com（不带 /api.php 等路径）。 */
     var cmsDomains: List<String>
         get() {
             val stored = prefs.getString(KEY_CMS_DOMAINS, null)
@@ -75,6 +83,32 @@ class AppConfig private constructor(context: Context) {
         cmsDomains = cmsDomains.filterNot { it.equals(domain.trim(), ignoreCase = true) }
     }
 
+    /* --------------------------- 观看历史 --------------------------- */
+
+    var watchHistory: List<WatchHistoryItem>
+        get() {
+            val raw = prefs.getString(KEY_WATCH_HISTORY, null) ?: return emptyList()
+            return runCatching {
+                historyJson.decodeFromString(historySerializer, raw)
+            }.getOrDefault(emptyList())
+        }
+        set(value) {
+            prefs.edit().putString(
+                KEY_WATCH_HISTORY,
+                historyJson.encodeToString(historySerializer, value)
+            ).apply()
+        }
+
+    fun addWatchHistory(item: WatchHistoryItem) {
+        if (item.movieId <= 0) return
+        val current = watchHistory.filterNot { it.movieId == item.movieId }
+        watchHistory = (listOf(item) + current).take(50)
+    }
+
+    fun clearWatchHistory() {
+        prefs.edit().remove(KEY_WATCH_HISTORY).apply()
+    }
+
     /* --------------------------- 工具方法 --------------------------- */
 
     fun resetToDefaults() {
@@ -84,6 +118,7 @@ class AppConfig private constructor(context: Context) {
             .remove(KEY_TMDB_IMAGE_BASE_URL)
             .remove(KEY_TMDB_LANGUAGE)
             .remove(KEY_CMS_DOMAINS)
+            .remove(KEY_WATCH_HISTORY)
             .apply()
     }
 
@@ -92,7 +127,8 @@ class AppConfig private constructor(context: Context) {
         "tmdbBaseUrl" to tmdbBaseUrl,
         "tmdbImageBaseUrl" to tmdbImageBaseUrl,
         "tmdbLanguage" to tmdbLanguage,
-        "cmsDomains" to cmsDomains.joinToString(",")
+        "cmsDomains" to cmsDomains.joinToString(","),
+        "historyCount" to watchHistory.size.toString()
     )
 
     private fun maskKey(key: String): String {
@@ -108,6 +144,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_TMDB_IMAGE_BASE_URL = "tmdb_image_base_url"
         private const val KEY_TMDB_LANGUAGE = "tmdb_language"
         private const val KEY_CMS_DOMAINS = "cms_domains"
+        private const val KEY_WATCH_HISTORY = "watch_history"
 
         private val DEFAULT_TMDB_BASE_URL: String =
             BuildConfig.TMDB_BASE_URL.ifBlank { "https://api.themoviedb.org/3/" }
