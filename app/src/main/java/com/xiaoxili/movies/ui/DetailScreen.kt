@@ -268,15 +268,6 @@ fun DetailScreen(
         }
     }
 
-    LaunchedEffect(hasPlayback, limitReady, maxScrollPx, playerFullscreen) {
-        if (!hasPlayback || !limitReady || playerFullscreen) return@LaunchedEffect
-        val index = listState.firstVisibleItemIndex
-        val offset = listState.firstVisibleItemScrollOffset
-        if (index > 0 || offset > maxScrollPx) {
-            listState.animateScrollToItem(index = 0, scrollOffset = maxScrollPx)
-        }
-    }
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
