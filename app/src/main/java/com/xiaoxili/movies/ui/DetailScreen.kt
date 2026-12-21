@@ -423,7 +423,7 @@ private fun DetailEpisodeButton(
 }
 
 @Composable
-private fun SeasonCapsule(
+internal fun SeasonCapsule(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit
