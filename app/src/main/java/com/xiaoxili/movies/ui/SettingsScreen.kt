@@ -62,9 +62,7 @@ fun SettingsScreen(
     }
     var cmsSaveMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var tvBoxUrl by rememberSaveable {
-        mutableStateOf("https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/单仓聚合.json")
-    }
+    var tvBoxUrl by rememberSaveable { mutableStateOf("") }
     var isImporting by remember { mutableStateOf(false) }
     var importMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var importIsError by rememberSaveable { mutableStateOf(false) }
@@ -191,7 +189,7 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "每行填写一个纯苹果CMS v10采集站基础域名，只填写到域名，不要带接口路径。保存时会自动补全 https://、去除末尾斜杠并去重。",
+                text = "每行填写一个纯苹果CMS v10采集站基础域名，只填写到域名，不要带接口路径。保存时会自动补全 https://、去除末尾斜杠并去重。软件不内置任何源地址。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -224,7 +222,7 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "支持单仓 sites/sources，或多仓 urls。会自动提取 type=1 的苹果CMS接口并转为基础域名。",
+                text = "支持单仓 sites/sources，或多仓 urls。会自动提取 type=1 的苹果CMS接口并转为基础域名。软件不内置任何源地址，需自行填写你信任的配置地址。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -243,7 +241,7 @@ fun SettingsScreen(
                     Text("TVBox JSON 地址")
                 },
                 placeholder = {
-                    Text("https://.../单仓聚合.json")
+                    Text("https://example.com/tvbox.json")
                 }
             )
 
