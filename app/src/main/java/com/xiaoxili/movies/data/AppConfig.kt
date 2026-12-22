@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史 /
- * 免责声明同意状态 / 播放进度与倍速。
+ * 免责声明同意状态 / 播放进度、倍速与播放设置。
  */
 class AppConfig private constructor(context: Context) {
 
@@ -224,11 +224,31 @@ class AppConfig private constructor(context: Context) {
             prefs.edit().putFloat(KEY_PLAYBACK_SPEED, value.coerceIn(0.5f, 3f)).apply()
         }
 
+    /* --------------------------- 播放设置开关 --------------------------- */
+
+    var autoNextEpisode: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_NEXT_EPISODE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_NEXT_EPISODE, value).apply()
+        }
+
+    var longPressSpeed2x: Boolean
+        get() = prefs.getBoolean(KEY_LONG_PRESS_SPEED_2X, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LONG_PRESS_SPEED_2X, value).apply()
+        }
+
+    var rememberProgress: Boolean
+        get() = prefs.getBoolean(KEY_REMEMBER_PROGRESS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_REMEMBER_PROGRESS, value).apply()
+        }
+
     /* --------------------------- 工具方法 --------------------------- */
 
     /**
      * 仅重置配置与列表类数据：TMDB Key / 域名 / 采集站 / 收藏 / 历史 / 免责声明。
-     * 不清播放进度与倍速——它们属于观看数据与运行时状态，与「重置设置」语义分离。
+     * 不清播放进度、倍速与播放设置——它们属于观看数据与运行时偏好，与「重置设置」语义分离。
      */
     fun resetToDefaults() {
         prefs.edit()
@@ -253,7 +273,10 @@ class AppConfig private constructor(context: Context) {
         "historyCount" to watchHistory.size.toString(),
         "favoriteCount" to favorites.size.toString(),
         "playbackSpeed" to playbackSpeed.toString(),
-        "playbackProgressCount" to playbackProgress.size.toString()
+        "playbackProgressCount" to playbackProgress.size.toString(),
+        "autoNextEpisode" to autoNextEpisode.toString(),
+        "longPressSpeed2x" to longPressSpeed2x.toString(),
+        "rememberProgress" to rememberProgress.toString()
     )
 
     private fun maskKey(key: String): String {
@@ -274,6 +297,9 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
         private const val KEY_PLAYBACK_PROGRESS = "playback_progress"
         private const val KEY_PLAYBACK_SPEED = "playback_speed"
+        private const val KEY_AUTO_NEXT_EPISODE = "auto_next_episode"
+        private const val KEY_LONG_PRESS_SPEED_2X = "long_press_speed_2x"
+        private const val KEY_REMEMBER_PROGRESS = "remember_progress"
         private const val MAX_PROGRESS_ENTRIES = 200
 
         private val DEFAULT_TMDB_BASE_URL: String =
