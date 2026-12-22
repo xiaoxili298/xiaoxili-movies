@@ -694,21 +694,6 @@ private fun PlayerPane(
         return
     }
 
-    BackHandler(enabled = infoExpanded) {
-        infoExpanded = false
-    }
-    BackHandler(enabled = settingsExpanded) {
-        settingsExpanded = false
-    }
-    BackHandler(enabled = sourceEpisodeDialogExpanded) {
-        sourceEpisodeDialogExpanded = false
-    }
-    BackHandler(enabled = screenLocked) {
-        screenLocked = false
-        controlsVisible = true
-        controlsTick++
-    }
-
     var isPlaying by remember(exoPlayer) { mutableStateOf(exoPlayer.isPlaying) }
     var playbackState by remember(exoPlayer) { mutableIntStateOf(exoPlayer.playbackState) }
     var durationMs by remember(exoPlayer) {
@@ -723,6 +708,21 @@ private fun PlayerPane(
     var seekPositionMs by remember(exoPlayer) { mutableStateOf<Long?>(null) }
     var controlsVisible by remember(exoPlayer) { mutableStateOf(true) }
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
+
+    BackHandler(enabled = infoExpanded) {
+        infoExpanded = false
+    }
+    BackHandler(enabled = settingsExpanded) {
+        settingsExpanded = false
+    }
+    BackHandler(enabled = sourceEpisodeDialogExpanded) {
+        sourceEpisodeDialogExpanded = false
+    }
+    BackHandler(enabled = screenLocked) {
+        screenLocked = false
+        controlsVisible = true
+        controlsTick++
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, exoPlayer) {
