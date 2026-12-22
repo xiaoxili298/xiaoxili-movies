@@ -1464,4 +1464,639 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             creditsError = null
         )
 
-        creditsJob =
+        creditsJob = viewModelScope.launch {
+            try {
+                val result = tmdbApi.movieCredits(movieId)
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
+                _detailState.value = _detailState.value.copy(
+                    credits = result,
+                    isLoadingCredits = false,
+                    creditsError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
+                _detailState.value = _detailState.value.copy(
+                    isLoadingCredits = false,
+                    creditsError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    private fun loadSimilar(movieId: Int) {
+        if (movieId <= 0) return
+        similarJob?.cancel()
+        _detailState.value = _detailState.value.copy(
+            similarMovies = emptyList(),
+            isLoadingSimilar = true,
+            similarError = null
+        )
+
+        similarJob = viewModelScope.launch {
+            try {
+                val response = tmdbApi.similarMovies(movieId, page = 1)
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
+
+                val filtered = response.results
+                    .asSequence()
+                    .filter {
+                        it.id > 0 &&
+                            it.id != movieId &&
+                            it.isReleased &&
+                            !it.adult &&
+                            !it.video
+                    }
+                    .distinctBy { it.id }
+                    .take(20)
+                    .toList()
+
+                _detailState.value = _detailState.value.copy(
+                    similarMovies = filtered,
+                    isLoadingSimilar = false,
+                    similarError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_detailState.value.mediaType != MediaType.MOVIE ||
+                    _detailState.value.movieId != movieId
+                ) return@launch
+                _detailState.value = _detailState.value.copy(
+                    isLoadingSimilar = false,
+                    similarError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    fun retryCredits() {
+        val state = _detailState.value
+        if (state.mediaType == MediaType.TV) return
+        val movieId = state.movieId ?: return
+        if (state.unreleased || state.detail == null) return
+        loadCredits(movieId)
+    }
+
+    fun retrySimilar() {
+        val state = _detailState.value
+        if (state.mediaType == MediaType.TV) return
+        val movieId = state.movieId ?: return
+        if (state.unreleased || state.detail == null) return
+        loadSimilar(movieId)
+    }
+
+    fun retryCmsSearch() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (state.movieTitle.isBlank() || state.unreleased) return
+        val originalTitle = if (state.mediaType == MediaType.TV) {
+            state.tvDetail?.originalName
+        } else {
+            state.detail?.originalTitle
+        }
+        searchSources(
+            movieId,
+            state.movieTitle,
+            originalTitle,
+            state.movieYear,
+            state.mediaType
+        )
+    }
+
+    private fun searchSources(
+        movieId: Int,
+        title: String,
+        originalTitle: String?,
+        year: Int?,
+        mediaType: MediaType = MediaType.MOVIE
+    ) {
+        val current = _detailState.value
+        if (current.mediaType != mediaType || current.movieId != movieId) return
+
+        val requestedSeason = current.selectedSeasonNumber
+
+        cmsJob?.cancel()
+        _detailState.value = _detailState.value.copy(
+            isSearchingSources = true,
+            cmsError = null,
+            cmsResult = null,
+            selectedSourceIndex = 0,
+            selectedEpisodeIndex = 0,
+            cmsUsedWholeSeriesFallback = false
+        )
+
+        cmsJob = viewModelScope.launch {
+            try {
+                val result = if (mediaType == MediaType.TV) {
+                    cmsApi.searchTv(
+                        title = title,
+                        originalTitle = originalTitle,
+                        year = year,
+                        seasonNumber = requestedSeason
+                    )
+                } else {
+                    var movieResult = cmsApi.search(title, year)
+                    if (movieResult.isEmpty &&
+                        !originalTitle.isNullOrBlank() &&
+                        originalTitle.trim() != title.trim()
+                    ) {
+                        val altResult = cmsApi.search(originalTitle.trim(), year)
+                        if (!altResult.isEmpty) {
+                            movieResult = altResult
+                        }
+                    }
+                    movieResult
+                }
+
+                val latest = _detailState.value
+                if (latest.mediaType != mediaType || latest.movieId != movieId) return@launch
+                if (mediaType == MediaType.TV && latest.selectedSeasonNumber != requestedSeason) {
+                    return@launch
+                }
+
+                val base = latest.copy(
+                    isSearchingSources = false,
+                    cmsResult = result,
+                    selectedSourceIndex = 0,
+                    selectedEpisodeIndex = 0,
+                    cmsError = null,
+                    cmsUsedWholeSeriesFallback = result.usedWholeSeriesFallback
+                )
+                val firstOriginalIndex = base.displayedEpisodes.firstOrNull()?.originalIndex ?: 0
+                _detailState.value = base.copy(selectedEpisodeIndex = firstOriginalIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val latest = _detailState.value
+                if (latest.mediaType != mediaType || latest.movieId != movieId) return@launch
+                if (mediaType == MediaType.TV && latest.selectedSeasonNumber != requestedSeason) {
+                    return@launch
+                }
+                _detailState.value = latest.copy(
+                    isSearchingSources = false,
+                    cmsError = humanMessage(e)
+                )
+            }
+        }
+    }
+
+    /* ------------------------------ 线路与剧集 ------------------------------ */
+
+    fun selectSource(index: Int) {
+        val state = _detailState.value
+        val sources = state.allSources
+        if (sources.isEmpty()) return
+        val safeIndex = index.coerceIn(0, sources.lastIndex)
+        val updated = state.copy(selectedSourceIndex = safeIndex)
+        val targetEpisodeIndex = if (updated.mediaType == MediaType.TV) {
+            updated.displayedEpisodes.firstOrNull()?.originalIndex ?: 0
+        } else {
+            0
+        }
+        _detailState.value = updated.copy(selectedEpisodeIndex = targetEpisodeIndex)
+    }
+
+    fun selectEpisode(index: Int) {
+        val state = _detailState.value
+        val episodes = state.selectedSourceRef?.source?.episodes.orEmpty()
+        if (episodes.isEmpty()) return
+        val safeIndex = index.coerceIn(0, episodes.lastIndex)
+        _detailState.value = state.copy(selectedEpisodeIndex = safeIndex)
+    }
+
+    fun playSelectedEpisode() {
+        val state = _detailState.value
+        val ref = state.selectedSourceRef ?: return
+        val episodes = ref.source.episodes
+        val index = state.selectedEpisodeIndex.coerceIn(0, episodes.lastIndex.coerceAtLeast(0))
+        val episode = episodes.getOrNull(index) ?: episodes.firstOrNull() ?: return
+
+        val request = PlaybackRequest(
+            url = episode.url,
+            movieTitle = state.movieTitle,
+            siteHost = ref.match.siteHost,
+            sourceName = ref.source.name,
+            episodeName = episode.name,
+            episodeIndex = index,
+            movieId = state.movieId,
+            mediaType = state.mediaType,
+            sourceIndex = state.selectedSourceIndex,
+            seasonNumber = if (state.mediaType == MediaType.TV) state.selectedSeasonNumber else null
+        )
+        startPlayback(request)
+    }
+
+    fun playEpisode(sourceIndex: Int, episodeIndex: Int) {
+        selectSource(sourceIndex)
+        selectEpisode(episodeIndex)
+        playSelectedEpisode()
+    }
+
+    fun requestAutoPlayForCurrentMovie() {
+        recordCurrentDetailHistory()
+        val state = _detailState.value
+        autoPlayMediaType = state.mediaType
+        autoPlayMediaId = state.movieId
+    }
+
+    fun consumeAutoPlayFor(mediaType: MediaType, movieId: Int): Boolean {
+        if (autoPlayMediaType != mediaType || autoPlayMediaId != movieId) return false
+        autoPlayMediaType = null
+        autoPlayMediaId = null
+        return true
+    }
+
+    fun pausePlaybackForNavigation() {
+        _playerSession.value?.player?.pause()
+    }
+
+    fun retryPlayback() {
+        val session = _playerSession.value ?: return
+        val url = session.playUrl
+        if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) return
+        runCatching {
+            session.player.setMediaItem(buildMediaItem(url))
+            if (config.rememberProgress) {
+                val saved = config.getPlaybackProgress(session.request.progressKey)
+                if (saved != null && saved > 5_000L) {
+                    session.player.seekTo(saved)
+                }
+            }
+            session.player.prepare()
+            session.player.playWhenReady = true
+        }
+    }
+
+    fun playNextSource() {
+        val state = _detailState.value
+        val sources = state.allSources
+        if (sources.size <= 1) return
+        val nextIndex = (state.selectedSourceIndex + 1) % sources.size
+        val nextEpisodes = sources[nextIndex].source.episodes
+        if (nextEpisodes.isEmpty()) return
+        val targetEpisode = state.selectedEpisodeIndex.coerceIn(0, nextEpisodes.lastIndex)
+        playEpisode(nextIndex, targetEpisode)
+    }
+
+    val playbackSpeed: Float
+        get() = config.playbackSpeed
+
+    fun setPlaybackSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.5f, 3f)
+        config.playbackSpeed = safe
+        reusablePlayer?.setPlaybackSpeed(safe)
+    }
+
+    fun setAutoNextEpisode(enabled: Boolean) {
+        config.autoNextEpisode = enabled
+        _autoNextEpisode.value = enabled
+    }
+
+    fun setLongPressSpeed2x(enabled: Boolean) {
+        config.longPressSpeed2x = enabled
+        _longPressSpeed2x.value = enabled
+    }
+
+    fun setRememberProgress(enabled: Boolean) {
+        config.rememberProgress = enabled
+        _rememberProgress.value = enabled
+    }
+
+    fun clearPlayback() {
+        releaseReusablePlayer()
+        _playback.value = null
+        autoPlayMediaType = null
+        autoPlayMediaId = null
+    }
+
+    private fun startPlayback(request: PlaybackRequest) {
+        recordCurrentDetailHistory()
+        autoPlayMediaType = null
+        autoPlayMediaId = null
+
+        val url = extractEpisodeUrl(request.url)
+        val validUrl = url.isNotBlank() && url.startsWith("http", ignoreCase = true)
+
+        val player = ensureReusablePlayer()
+        ensureProgressSaveJob()
+
+        val current = _playerSession.value
+        val sameUrl = current != null && current.playUrl == url && current.player === player
+        runCatching {
+            if (sameUrl) {
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
+                if (validUrl) {
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+            } else {
+                player.stop()
+                player.clearMediaItems()
+                if (validUrl) {
+                    player.setMediaItem(buildMediaItem(url))
+                    if (config.rememberProgress) {
+                        val saved = config.getPlaybackProgress(request.progressKey)
+                        if (saved != null && saved > 5_000L) {
+                            player.seekTo(saved)
+                        }
+                    }
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+            }
+        }
+
+        loadToken += 1L
+        _playerSession.value = PlayerSession(
+            request = request,
+            playUrl = url,
+            player = player,
+            loadToken = loadToken
+        )
+        _playback.value = request
+    }
+
+    private fun ensureReusablePlayer(): ExoPlayer {
+        reusablePlayer?.let { return it }
+        val player = ExoPlayer.Builder(getApplication())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSourceFactory))
+            .build()
+            .apply { setHandleAudioBecomingNoisy(true) }
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    handleEpisodeEnded()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    saveCurrentProgress()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                saveCurrentProgress()
+            }
+        })
+
+        reusablePlayer = player
+        return player
+    }
+
+    private fun ensureProgressSaveJob() {
+        if (progressSaveJob?.isActive == true) return
+        progressSaveJob = viewModelScope.launch {
+            while (true) {
+                delay(10_000L)
+                saveCurrentProgress()
+            }
+        }
+    }
+
+    fun saveCurrentProgress() {
+        if (!config.rememberProgress) return
+        val session = _playerSession.value ?: return
+        val player = session.player
+        val pos = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+        val dur = runCatching { player.duration }.getOrDefault(0L)
+        val key = session.request.progressKey
+        if (key.isBlank() || pos <= 0L) return
+        if (dur > 0L && pos >= dur - 10_000L) {
+            config.clearPlaybackProgress(key)
+        } else {
+            config.savePlaybackProgress(key, pos)
+        }
+    }
+
+    private fun handleEpisodeEnded() {
+        val session = _playerSession.value ?: return
+        val request = session.request
+        config.clearPlaybackProgress(request.progressKey)
+        if (!config.autoNextEpisode) return
+        if (request.mediaType != MediaType.TV) return
+        val state = _detailState.value
+        if (state.mediaType != MediaType.TV || state.movieId != request.movieId) return
+        val displayed = state.displayedEpisodes
+        val currentPos = displayed.indexOfFirst { it.originalIndex == request.episodeIndex }
+        if (currentPos < 0) return
+        val next = displayed.getOrNull(currentPos + 1) ?: return
+        val sourceIndex = request.sourceIndex
+        val nextOriginalIndex = next.originalIndex
+        viewModelScope.launch {
+            delay(150L)
+            playEpisode(sourceIndex, nextOriginalIndex)
+        }
+    }
+
+    private fun releasePlayerSession() {
+        val session = _playerSession.value ?: return
+        _playerSession.value = null
+        runCatching { session.player.stop() }
+        runCatching { session.player.clearMediaItems() }
+    }
+
+    private fun releaseReusablePlayer() {
+        saveCurrentProgress()
+        releasePlayerSession()
+        val p = reusablePlayer
+        reusablePlayer = null
+        if (p != null) runCatching { p.release() }
+        progressSaveJob?.cancel()
+        progressSaveJob = null
+    }
+
+    /* ------------------------------ 观看历史 ------------------------------ */
+
+    fun removeHistory(item: WatchHistoryItem) {
+        config.removeWatchHistory(item.mediaType, item.movieId)
+        _history.value = config.watchHistory
+    }
+
+    fun clearHistory() {
+        config.clearWatchHistory()
+        _history.value = emptyList()
+    }
+
+    private fun recordCurrentDetailHistory() {
+        val state = _detailState.value
+        val movieId = state.movieId ?: return
+        if (movieId <= 0) return
+        val isTv = state.mediaType == MediaType.TV
+        val title = (if (isTv) state.tvDetail?.name else state.detail?.title)
+            ?: state.movieTitle
+        val posterPath = if (isTv) state.tvDetail?.posterPath else state.detail?.posterPath
+        val year = if (isTv) {
+            state.tvDetail?.releaseYear ?: state.movieYear
+        } else {
+            state.detail?.releaseYear ?: state.movieYear
+        }
+        val voteAverage = if (isTv) {
+            state.tvDetail?.voteAverage ?: 0.0
+        } else {
+            state.detail?.voteAverage ?: 0.0
+        }
+
+        val item = WatchHistoryItem(
+            mediaType = state.mediaType,
+            movieId = movieId,
+            title = title.trim().ifBlank { "未命名影片" },
+            posterPath = posterPath,
+            year = year,
+            voteAverage = voteAverage,
+            watchedAt = System.currentTimeMillis()
+        )
+        recordHistory(item)
+    }
+
+    private fun recordHistory(item: WatchHistoryItem) {
+        config.addWatchHistory(item)
+        _history.value = config.watchHistory
+    }
+
+    /* ------------------------------ 页面滚动位置 ------------------------------ */
+
+    fun saveHomeScrollPosition(
+        tab: HomeTab,
+        filter: MovieFilter,
+        resetVersion: Int,
+        index: Int,
+        offset: Int
+    ) {
+        if (index < 0 || offset < 0) return
+        val current = _homeState.value
+        if (current.tab != tab || current.filter != filter) return
+        if (current.homeScrollResetVersion != resetVersion) return
+        if (current.homeScrollIndex == index && current.homeScrollOffset == offset) return
+        _homeState.value = current.copy(
+            homeScrollIndex = index,
+            homeScrollOffset = offset
+        )
+    }
+
+    fun saveDetailScrollPosition(
+        movieId: Int,
+        index: Int,
+        offset: Int
+    ) {
+        if (index < 0 || offset < 0) return
+        val current = _detailState.value
+        if (current.movieId != movieId) return
+        if (current.detailScrollIndex == index && current.detailScrollOffset == offset) return
+        _detailState.value = current.copy(
+            detailScrollIndex = index,
+            detailScrollOffset = offset
+        )
+    }
+
+    private fun HomeUiState.withHomeScrollReset(): HomeUiState = copy(
+        homeScrollIndex = 0,
+        homeScrollOffset = 0,
+        homeScrollResetVersion = homeScrollResetVersion + 1
+    )
+
+    /* ------------------------------ 工具 ------------------------------ */
+
+    private fun MovieFilter.hasAny(): Boolean =
+        genreId != null || year != null || region != null
+
+    private fun MovieFilter.toTmdbFilter(sortBy: String, minVoteCount: Int = 20): TmdbFilter =
+        TmdbFilter(
+            genreId = genreId,
+            year = year,
+            region = region,
+            sortBy = sortBy,
+            minVoteCount = minVoteCount
+        )
+
+    private fun TmdbMovieSummary.isHomeEligible(): Boolean =
+        id > 0 &&
+            isReleased &&
+            !adult &&
+            !video &&
+            voteCount >= 10 &&
+            voteAverage >= 5.5
+
+    private fun TmdbTvSummary.isHomeEligible(): Boolean =
+        id > 0 &&
+            isReleased &&
+            !adult &&
+            voteCount >= 5 &&
+            voteAverage >= 5.5
+
+    private fun TmdbMovieDetail.isReleasedNow(): Boolean {
+        val raw = releaseDate.trim()
+        if (raw.length < 10) return false
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(raw)
+        }.getOrNull() ?: return false
+        return !parsed.after(Date())
+    }
+
+    private fun TmdbTvDetail.isReleasedNow(): Boolean {
+        val raw = firstAirDate.trim()
+        if (raw.length < 10) return false
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(raw)
+        }.getOrNull() ?: return false
+        return !parsed.after(Date())
+    }
+
+    private fun humanMessage(e: Exception): String = when (e) {
+        is TmdbException -> e.message ?: "TMDB 请求失败"
+        is CmsException -> e.message ?: "采集站请求失败"
+        is IOException -> "网络异常，请检查连接后重试"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+    }
+}
+
+/* ------------------------------ 播放解析工具 ------------------------------ */
+
+internal fun extractEpisodeUrl(raw: String): String {
+    var text = raw.trim()
+    if (text.isEmpty()) return ""
+
+    if (text.contains("$$$")) {
+        val groups = text.split("$$$")
+        text = groups.firstOrNull { it.contains("http", ignoreCase = true) } ?: groups.first()
+    }
+
+    if (text.contains("#")) {
+        val items = text.split("#")
+        text = items.firstOrNull {
+            it.contains("http://", ignoreCase = true) || it.contains("https://", ignoreCase = true)
+        } ?: items.first()
+    }
+
+    val dollarIndex = text.indexOf('$')
+    if (dollarIndex >= 0) {
+        val candidate = text.substring(dollarIndex + 1).trim()
+        if (candidate.startsWith("http", ignoreCase = true)) {
+            text = candidate
+        }
+    }
+
+    return text.trim()
+}
+
+internal fun buildMediaItem(url: String): MediaItem {
+    val lower = url.lowercase(Locale.US)
+    val builder = MediaItem.Builder().setUri(url)
+    when {
+        lower.contains(".m3u8") -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        lower.contains(".mpd") -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        lower.contains(".mp4") -> builder.setMimeType(MimeTypes.APPLICATION_MP4)
+    }
+    return builder.build()
+}
