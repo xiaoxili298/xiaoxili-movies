@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,6 +38,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.xiaoxili.movies.data.AppConfig
+import com.xiaoxili.movies.data.CmsApi
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +49,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var apiKey by rememberSaveable {
         mutableStateOf(AppConfig.get(context).tmdbApiKey)
     }
@@ -56,6 +61,13 @@ fun SettingsScreen(
         mutableStateOf(AppConfig.get(context).cmsDomains.joinToString("\n"))
     }
     var cmsSaveMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    var tvBoxUrl by rememberSaveable {
+        mutableStateOf("https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/单仓聚合.json")
+    }
+    var isImporting by remember { mutableStateOf(false) }
+    var importMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var importIsError by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -202,6 +214,101 @@ fun SettingsScreen(
                 minLines = 3,
                 maxLines = 6
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "导入 TVBox JSON 聚合源",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "支持单仓 sites/sources，或多仓 urls。会自动提取 type=1 的苹果CMS接口并转为基础域名。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = tvBoxUrl,
+                onValueChange = {
+                    tvBoxUrl = it
+                    if (importMessage != null) importMessage = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = {
+                    Text("TVBox JSON 地址")
+                },
+                placeholder = {
+                    Text("https://.../单仓聚合.json")
+                }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Button(
+                onClick = {
+                    if (isImporting) return@Button
+                    val url = tvBoxUrl.trim()
+                    if (url.isEmpty()) {
+                        importMessage = "请输入 TVBox JSON 地址"
+                        importIsError = true
+                        return@Button
+                    }
+
+                    scope.launch {
+                        isImporting = true
+                        importMessage = null
+                        try {
+                            val config = AppConfig.get(context)
+                            val apis = CmsApi(config).fetchTvBoxApis(url)
+                            if (apis.isEmpty()) {
+                                importMessage = "未找到 type=1 的苹果CMS接口"
+                                importIsError = true
+                            } else {
+                                val existing = cmsDomainsInput
+                                    .lines()
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+
+                                val merged = AppConfig.normalizeDomains(existing + apis)
+                                cmsDomainsInput = merged.joinToString("\n")
+                                config.cmsDomains = merged
+
+                                val added = (merged.size - existing.size).coerceAtLeast(0)
+                                importMessage = "已导入 ${apis.size} 个接口（新增 $added 个），当前共 ${merged.size} 个站点，已保存"
+                                importIsError = false
+                                cmsSaveMessage = "采集站配置已保存（共 ${merged.size} 个站点）"
+                            }
+                        } catch (e: Exception) {
+                            importMessage = e.message?.takeIf { it.isNotBlank() } ?: "导入失败"
+                            importIsError = true
+                        } finally {
+                            isImporting = false
+                        }
+                    }
+                },
+                enabled = !isImporting,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isImporting) "正在导入…" else "导入 TVBox 源")
+            }
+
+            importMessage?.let { message ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (importIsError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
