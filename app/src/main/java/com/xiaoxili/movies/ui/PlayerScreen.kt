@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -130,6 +135,7 @@ private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
 private val PLAYER_TRANSITION_HEIGHT = 20.dp
+private val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
 @Composable
 fun PlayerScreen(
@@ -563,6 +569,7 @@ fun PlayerScreen(
                     session = activeSession,
                     isFullscreen = playerFullscreen,
                     topInset = if (playerFullscreen) 0.dp else playerStatusBarInset,
+                    hasOtherSources = state.allSources.size > 1,
                     onToggleFullscreen = {
                         playerFullscreen = !playerFullscreen
                     },
@@ -582,6 +589,7 @@ private fun PlayerPane(
     session: PlayerSession,
     isFullscreen: Boolean,
     topInset: Dp,
+    hasOtherSources: Boolean,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -595,6 +603,11 @@ private fun PlayerPane(
     var videoHeight by remember(exoPlayer) { mutableIntStateOf(0) }
     var bitrateBps by remember(exoPlayer) { mutableLongStateOf(-1L) }
     var infoExpanded by remember { mutableStateOf(false) }
+    var currentSpeed by remember(exoPlayer) {
+        mutableFloatStateOf(viewModel.playbackSpeed.coerceIn(0.5f, 3f))
+    }
+    val latestSpeed by rememberUpdatedState(currentSpeed)
+    var longPressActive by remember(exoPlayer) { mutableStateOf(false) }
 
     val invalidUrl = playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)
     if (invalidUrl) {
@@ -635,6 +648,24 @@ private fun PlayerPane(
     var seekPositionMs by remember(exoPlayer) { mutableStateOf<Long?>(null) }
     var controlsVisible by remember(exoPlayer) { mutableStateOf(true) }
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
+
+    LaunchedEffect(session.loadToken) {
+        errorMessage = null
+        videoWidth = 0
+        videoHeight = 0
+        bitrateBps = -1L
+        positionMs = 0L
+        bufferedPositionMs = 0L
+        durationMs = 0L
+        seekPositionMs = null
+        controlsVisible = true
+        infoExpanded = false
+        controlsTick++
+    }
+
+    LaunchedEffect(exoPlayer, currentSpeed) {
+        exoPlayer.setPlaybackSpeed(currentSpeed)
+    }
 
     DisposableEffect(exoPlayer) {
         fun applyVideoInfo(player: Player) {
@@ -802,6 +833,13 @@ private fun PlayerPane(
         controlsTick++
     }
 
+    val cycleSpeed: () -> Unit = {
+        val next = nextSpeed(currentSpeed)
+        currentSpeed = next
+        viewModel.setPlaybackSpeed(next)
+        controlsTick++
+    }
+
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
     DisposableEffect(Unit) {
         onDispose {
@@ -855,13 +893,32 @@ private fun PlayerPane(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTapGestures {
-                        controlsVisible = !controlsVisible
-                        controlsTick++
-                        if (!controlsVisible) {
-                            infoExpanded = false
+                    detectTapGestures(
+                        onTap = {
+                            controlsVisible = !controlsVisible
+                            controlsTick++
+                            if (!controlsVisible) {
+                                infoExpanded = false
+                            }
+                        },
+                        onDoubleTap = { offset ->
+                            val left = offset.x < size.width / 2f
+                            seekBy(if (left) -SEEK_STEP_MS else SEEK_STEP_MS)
+                        },
+                        onLongPress = {
+                            longPressActive = true
+                            exoPlayer.setPlaybackSpeed(2f)
+                            controlsVisible = true
+                            controlsTick++
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (longPressActive) {
+                                longPressActive = false
+                                exoPlayer.setPlaybackSpeed(latestSpeed)
+                            }
                         }
-                    }
+                    )
                 }
         )
 
@@ -900,12 +957,14 @@ private fun PlayerPane(
                     durationMs = maxDurationMs,
                     progressFraction = progressFraction,
                     bufferedFraction = bufferedFraction,
+                    currentSpeed = currentSpeed,
                     onSeekPreview = handleSeekPreview,
                     onSeekCommit = handleSeekCommit,
                     onSeekCancel = handleSeekCancel,
                     onRewind = { seekBy(-SEEK_STEP_MS) },
                     onPlayPause = togglePlay,
                     onForward = { seekBy(SEEK_STEP_MS) },
+                    onSpeedClick = cycleSpeed,
                     onInteraction = { controlsTick++ },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
@@ -950,6 +1009,27 @@ private fun PlayerPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = cycleSpeed),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = formatSpeed(currentSpeed),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -1060,6 +1140,14 @@ private fun PlayerPane(
                             TextButton(onClick = onClose) {
                                 Text("返回换线路")
                             }
+                            if (hasOtherSources) {
+                                TextButton(onClick = {
+                                    errorMessage = null
+                                    viewModel.playNextSource()
+                                }) {
+                                    Text("下一线路")
+                                }
+                            }
                             Button(
                                 onClick = {
                                     errorMessage = null
@@ -1165,12 +1253,14 @@ private fun PlayerControlBar(
     durationMs: Long,
     progressFraction: Float,
     bufferedFraction: Float,
+    currentSpeed: Float,
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
     onSeekCancel: () -> Unit,
     onRewind: () -> Unit,
     onPlayPause: () -> Unit,
     onForward: () -> Unit,
+    onSpeedClick: () -> Unit,
     onInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1264,6 +1354,20 @@ private fun PlayerControlBar(
                             contentDescription = "快进10秒",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onSpeedClick)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = formatSpeed(currentSpeed),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1790,37 +1894,37 @@ private fun EpisodeSelector(
         Spacer(modifier = Modifier.height(10.dp))
 
         if (hasDisplayed) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                displayedEpisodes.chunked(4).forEachIndexed { rowIndex, rowEpisodes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                userScrollEnabled = true
+            ) {
+                itemsIndexed(
+                    items = displayedEpisodes,
+                    key = { _, item -> item.originalIndex }
+                ) { displayIndex, indexedEpisode ->
+                    val episode = indexedEpisode.episode
+                    val label = if (
+                        isTv &&
+                        state.episodeViewMode == EpisodeViewMode.BY_SEASON &&
+                        resolution.relativeLabels
                     ) {
-                        rowEpisodes.forEachIndexed { columnIndex, indexedEpisode ->
-                            val displayIndex = rowIndex * 4 + columnIndex
-                            val episode = indexedEpisode.episode
-                            val label = if (
-                                isTv &&
-                                state.episodeViewMode == EpisodeViewMode.BY_SEASON &&
-                                resolution.relativeLabels
-                            ) {
-                                "第${displayIndex + 1}集"
-                            } else {
-                                episode.name.ifBlank { "第${indexedEpisode.originalIndex + 1}集" }
-                            }
-                            EpisodeButton(
-                                label = label,
-                                isSelected = state.selectedEpisodeIndex == indexedEpisode.originalIndex,
-                                onClick = {
-                                    onEpisodeClick(selectedSourceIndex, indexedEpisode.originalIndex)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        repeat(4 - rowEpisodes.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        "第${displayIndex + 1}集"
+                    } else {
+                        episode.name.ifBlank { "第${indexedEpisode.originalIndex + 1}集" }
                     }
+                    EpisodeButton(
+                        label = label,
+                        isSelected = state.selectedEpisodeIndex == indexedEpisode.originalIndex,
+                        onClick = {
+                            onEpisodeClick(selectedSourceIndex, indexedEpisode.originalIndex)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         } else if (isTv && originalEpisodes.isNotEmpty()) {
@@ -2178,6 +2282,20 @@ private fun formatTime(ms: Long): String {
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
+}
+
+private fun nextSpeed(current: Float): Float {
+    val idx = SPEED_OPTIONS.indexOfFirst { it == current }
+    return SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.size]
+}
+
+private fun formatSpeed(speed: Float): String = when (speed) {
+    0.75f -> "0.75x"
+    1f -> "1x"
+    1.25f -> "1.25x"
+    1.5f -> "1.5x"
+    2f -> "2x"
+    else -> String.format(Locale.US, "%.2fx", speed)
 }
 
 private fun Context.findActivity(): Activity? {
