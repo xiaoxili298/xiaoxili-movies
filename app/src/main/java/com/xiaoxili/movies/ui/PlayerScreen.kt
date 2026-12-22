@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -133,6 +134,7 @@ private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private val PlayerAccent = Color(0xFFE8B66B)
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
+private const val COLLAPSED_SOURCE_COUNT = 5
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
 private val PLAYER_TRANSITION_HEIGHT = 20.dp
 private val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -958,6 +960,7 @@ private fun PlayerPane(
                     progressFraction = progressFraction,
                     bufferedFraction = bufferedFraction,
                     currentSpeed = currentSpeed,
+                    isSeeking = seekPositionMs != null,
                     onSeekPreview = handleSeekPreview,
                     onSeekCommit = handleSeekCommit,
                     onSeekCancel = handleSeekCancel,
@@ -1084,6 +1087,7 @@ private fun PlayerPane(
                     progressFraction = progressFraction,
                     bufferedFraction = bufferedFraction,
                     enabled = maxDurationMs > 0L,
+                    isSeeking = seekPositionMs != null,
                     onSeekPreview = handleSeekPreview,
                     onSeekCommit = handleSeekCommit,
                     onSeekCancel = handleSeekCancel,
@@ -1254,6 +1258,7 @@ private fun PlayerControlBar(
     progressFraction: Float,
     bufferedFraction: Float,
     currentSpeed: Float,
+    isSeeking: Boolean,
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
     onSeekCancel: () -> Unit,
@@ -1378,6 +1383,7 @@ private fun PlayerControlBar(
             progressFraction = progressFraction,
             bufferedFraction = bufferedFraction,
             enabled = durationMs > 0L,
+            isSeeking = isSeeking,
             onSeekPreview = onSeekPreview,
             onSeekCommit = onSeekCommit,
             onSeekCancel = onSeekCancel,
@@ -1391,6 +1397,7 @@ private fun PlayerProgressBar(
     progressFraction: Float,
     bufferedFraction: Float,
     enabled: Boolean,
+    isSeeking: Boolean,
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
     onSeekCancel: () -> Unit,
@@ -1468,6 +1475,24 @@ private fun PlayerProgressBar(
                 topLeft = Offset(0f, lineTop),
                 size = Size(size.width * played, lineHeight),
                 cornerRadius = radius
+            )
+        }
+
+        if (enabled) {
+            val centerY = lineTop + lineHeight / 2f
+            val centerX = size.width * played
+            val thumbRadius = if (isSeeking) 7.dp.toPx() else 5.dp.toPx()
+            if (isSeeking) {
+                drawCircle(
+                    color = playedColor.copy(alpha = 0.25f),
+                    radius = 14.dp.toPx(),
+                    center = Offset(centerX, centerY)
+                )
+            }
+            drawCircle(
+                color = playedColor,
+                radius = thumbRadius,
+                center = Offset(centerX, centerY)
             )
         }
     }
@@ -1665,24 +1690,50 @@ private fun SourceSelector(
     onSelect: (Int) -> Unit
 ) {
     val sources: List<CmsSourceRef> = state.allSources
+    val total = sources.size
+    var expanded by rememberSaveable(state.mediaType, state.movieId) { mutableStateOf(false) }
+    val shouldCollapse = total > COLLAPSED_SOURCE_COUNT
+    val selectedOutOfCollapsed = state.selectedSourceIndex >= COLLAPSED_SOURCE_COUNT
+    val showAll = expanded || !shouldCollapse || selectedOutOfCollapsed
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "选择线路",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "选择线路",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = "共 $total 条",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            sources.forEachIndexed { index, _ ->
+            sources.forEachIndexed { index, ref ->
+                val visible = showAll || index < COLLAPSED_SOURCE_COUNT
+                if (visible) {
+                    SourceLineButton(
+                        label = sourceButtonLabel(ref, index),
+                        isSelected = state.selectedSourceIndex == index,
+                        onClick = { onSelect(index) }
+                    )
+                }
+            }
+            if (shouldCollapse && !selectedOutOfCollapsed) {
                 SourceLineButton(
-                    label = "线路 ${index + 1}",
-                    isSelected = state.selectedSourceIndex == index,
-                    onClick = { onSelect(index) }
+                    label = if (expanded) "收起" else "更多 ${total - COLLAPSED_SOURCE_COUNT}",
+                    isSelected = false,
+                    onClick = { expanded = !expanded }
                 )
             }
         }
@@ -1692,6 +1743,11 @@ private fun SourceSelector(
             SelectedSourceInfo(ref = ref)
         }
     }
+}
+
+private fun sourceButtonLabel(ref: CmsSourceRef, index: Int): String {
+    val name = ref.source.name.trim()
+    return name.ifBlank { "线路 ${index + 1}" }
 }
 
 @Composable
@@ -1733,7 +1789,9 @@ private fun SourceLineButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.semantics { this.selected = isSelected },
+        modifier = Modifier
+            .widthIn(max = 180.dp)
+            .semantics { this.selected = isSelected },
         shape = RoundedCornerShape(10.dp),
         color = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer
