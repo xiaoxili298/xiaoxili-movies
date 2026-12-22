@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -305,13 +307,19 @@ data class PlaybackRequest(
     val episodeName: String,
     val episodeIndex: Int,
     val movieId: Int? = null,
-    val mediaType: MediaType = MediaType.MOVIE
-)
+    val mediaType: MediaType = MediaType.MOVIE,
+    val sourceIndex: Int = 0,
+    val seasonNumber: Int? = null
+) {
+    val progressKey: String
+        get() = "${mediaType.name}_${movieId ?: 0}_${seasonNumber ?: 0}_$episodeIndex"
+}
 
 class PlayerSession(
     val request: PlaybackRequest,
     val playUrl: String,
-    val player: ExoPlayer
+    val player: ExoPlayer,
+    val loadToken: Long = 0L
 )
 
 /* ------------------------------ ViewModel ------------------------------ */
@@ -348,6 +356,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var autoPlayMediaType: MediaType? = null
     private var autoPlayMediaId: Int? = null
+
+    private var reusablePlayer: ExoPlayer? = null
+    private var loadToken: Long = 0L
+    private var progressSaveJob: Job? = null
 
     private var homeJob: Job? = null
     private var tvJob: Job? = null
@@ -443,7 +455,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         seasonJob?.cancel()
-        releasePlayerSession()
+        progressSaveJob?.cancel()
+        progressSaveJob = null
+        releaseReusablePlayer()
     }
 
     /* ------------------------------ 一级导航 ------------------------------ */
@@ -1664,7 +1678,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             episodeName = episode.name,
             episodeIndex = index,
             movieId = state.movieId,
-            mediaType = state.mediaType
+            mediaType = state.mediaType,
+            sourceIndex = state.selectedSourceIndex,
+            seasonNumber = if (state.mediaType == MediaType.TV) state.selectedSeasonNumber else null
         )
         startPlayback(request)
     }
@@ -1697,13 +1713,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val session = _playerSession.value ?: return
         val url = session.playUrl
         if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) return
-        session.player.setMediaItem(buildMediaItem(url))
-        session.player.prepare()
-        session.player.playWhenReady = true
+        runCatching {
+            session.player.setMediaItem(buildMediaItem(url))
+            val saved = config.getPlaybackProgress(session.request.progressKey)
+            if (saved != null && saved > 5_000L) {
+                session.player.seekTo(saved)
+            }
+            session.player.prepare()
+            session.player.playWhenReady = true
+        }
+    }
+
+    fun playNextSource() {
+        val state = _detailState.value
+        val sources = state.allSources
+        if (sources.size <= 1) return
+        val nextIndex = (state.selectedSourceIndex + 1) % sources.size
+        val nextEpisodes = sources[nextIndex].source.episodes
+        if (nextEpisodes.isEmpty()) return
+        val targetEpisode = state.selectedEpisodeIndex.coerceIn(0, nextEpisodes.lastIndex)
+        playEpisode(nextIndex, targetEpisode)
+    }
+
+    val playbackSpeed: Float
+        get() = config.playbackSpeed
+
+    fun setPlaybackSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.5f, 3f)
+        config.playbackSpeed = safe
+        reusablePlayer?.setPlaybackSpeed(safe)
     }
 
     fun clearPlayback() {
-        releasePlayerSession()
+        releaseReusablePlayer()
         _playback.value = null
         autoPlayMediaType = null
         autoPlayMediaId = null
@@ -1711,38 +1753,138 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startPlayback(request: PlaybackRequest) {
         recordCurrentDetailHistory()
-        releasePlayerSession()
         autoPlayMediaType = null
         autoPlayMediaId = null
 
         val url = extractEpisodeUrl(request.url)
         val validUrl = url.isNotBlank() && url.startsWith("http", ignoreCase = true)
 
-        val player = ExoPlayer.Builder(getApplication())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSourceFactory))
-            .build()
-            .apply {
-                setHandleAudioBecomingNoisy(true)
+        val player = ensureReusablePlayer()
+        ensureProgressSaveJob()
+
+        val current = _playerSession.value
+        val sameUrl = current != null && current.playUrl == url && current.player === player
+        runCatching {
+            if (sameUrl) {
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
                 if (validUrl) {
-                    setMediaItem(buildMediaItem(url))
-                    prepare()
-                    playWhenReady = true
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+            } else {
+                player.stop()
+                player.clearMediaItems()
+                if (validUrl) {
+                    player.setMediaItem(buildMediaItem(url))
+                    val saved = config.getPlaybackProgress(request.progressKey)
+                    if (saved != null && saved > 5_000L) {
+                        player.seekTo(saved)
+                    }
+                    player.prepare()
+                    player.playWhenReady = true
                 }
             }
+        }
 
+        loadToken += 1L
         _playerSession.value = PlayerSession(
             request = request,
             playUrl = url,
-            player = player
+            player = player,
+            loadToken = loadToken
         )
         _playback.value = request
+    }
+
+    private fun ensureReusablePlayer(): ExoPlayer {
+        reusablePlayer?.let { return it }
+        val player = ExoPlayer.Builder(getApplication())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSourceFactory))
+            .build()
+            .apply { setHandleAudioBecomingNoisy(true) }
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    handleEpisodeEnded()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    saveCurrentProgress()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                saveCurrentProgress()
+            }
+        })
+
+        reusablePlayer = player
+        return player
+    }
+
+    private fun ensureProgressSaveJob() {
+        if (progressSaveJob?.isActive == true) return
+        progressSaveJob = viewModelScope.launch {
+            while (true) {
+                delay(10_000L)
+                saveCurrentProgress()
+            }
+        }
+    }
+
+    fun saveCurrentProgress() {
+        val session = _playerSession.value ?: return
+        val player = session.player
+        val pos = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+        val dur = runCatching { player.duration }.getOrDefault(0L)
+        val key = session.request.progressKey
+        if (key.isBlank() || pos <= 0L) return
+        if (dur > 0L && pos >= dur - 10_000L) {
+            config.clearPlaybackProgress(key)
+        } else {
+            config.savePlaybackProgress(key, pos)
+        }
+    }
+
+    private fun handleEpisodeEnded() {
+        val session = _playerSession.value ?: return
+        val request = session.request
+        config.clearPlaybackProgress(request.progressKey)
+        if (request.mediaType != MediaType.TV) return
+        val state = _detailState.value
+        if (state.mediaType != MediaType.TV || state.movieId != request.movieId) return
+        val displayed = state.displayedEpisodes
+        val currentPos = displayed.indexOfFirst { it.originalIndex == request.episodeIndex }
+        if (currentPos < 0) return
+        val next = displayed.getOrNull(currentPos + 1) ?: return
+        val sourceIndex = request.sourceIndex
+        val nextOriginalIndex = next.originalIndex
+        viewModelScope.launch {
+            delay(150L)
+            playEpisode(sourceIndex, nextOriginalIndex)
+        }
     }
 
     private fun releasePlayerSession() {
         val session = _playerSession.value ?: return
         _playerSession.value = null
         runCatching { session.player.stop() }
-        runCatching { session.player.release() }
+        runCatching { session.player.clearMediaItems() }
+    }
+
+    private fun releaseReusablePlayer() {
+        saveCurrentProgress()
+        releasePlayerSession()
+        val p = reusablePlayer
+        reusablePlayer = null
+        if (p != null) runCatching { p.release() }
+        progressSaveJob?.cancel()
+        progressSaveJob = null
     }
 
     /* ------------------------------ 观看历史 ------------------------------ */
