@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.xiaoxili.movies.BuildConfig
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
- * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史 / 免责声明同意状态。
+ * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史 /
+ * 免责声明同意状态 / 播放进度与倍速。
  */
 class AppConfig private constructor(context: Context) {
 
@@ -21,6 +24,7 @@ class AppConfig private constructor(context: Context) {
 
     private val historySerializer = ListSerializer(WatchHistoryItem.serializer())
     private val favoritesSerializer = ListSerializer(FavoriteItem.serializer())
+    private val progressSerializer = MapSerializer(String.serializer(), Long.serializer())
 
     /* ---------------------------- TMDB ---------------------------- */
 
@@ -166,8 +170,66 @@ class AppConfig private constructor(context: Context) {
         prefs.edit().remove(KEY_WATCH_HISTORY).apply()
     }
 
+    /* --------------------------- 播放进度与倍速 --------------------------- */
+
+    var playbackProgress: Map<String, Long>
+        get() {
+            val raw = prefs.getString(KEY_PLAYBACK_PROGRESS, null) ?: return emptyMap()
+            return runCatching {
+                json.decodeFromString(progressSerializer, raw)
+            }.getOrDefault(emptyMap())
+        }
+        set(value) {
+            prefs.edit().putString(
+                KEY_PLAYBACK_PROGRESS,
+                json.encodeToString(progressSerializer, value)
+            ).apply()
+        }
+
+    fun getPlaybackProgress(key: String): Long? {
+        if (key.isBlank()) return null
+        return playbackProgress[key]?.takeIf { it > 0L }
+    }
+
+    fun savePlaybackProgress(key: String, positionMs: Long) {
+        if (key.isBlank() || positionMs <= 0L) return
+        val current = playbackProgress
+        val next = LinkedHashMap<String, Long>(current.size + 1)
+        current.forEach { (k, v) -> if (k != key) next[k] = v }
+        next[key] = positionMs
+        val trimmed = if (next.size > MAX_PROGRESS_ENTRIES) {
+            val entries = next.entries.toList()
+            val start = entries.size - MAX_PROGRESS_ENTRIES
+            LinkedHashMap<String, Long>(MAX_PROGRESS_ENTRIES).apply {
+                for (i in start until entries.size) {
+                    put(entries[i].key, entries[i].value)
+                }
+            }
+        } else {
+            next
+        }
+        playbackProgress = trimmed
+    }
+
+    fun clearPlaybackProgress(key: String) {
+        if (key.isBlank()) return
+        val current = playbackProgress
+        if (!current.containsKey(key)) return
+        playbackProgress = current.filterKeys { it != key }
+    }
+
+    var playbackSpeed: Float
+        get() = prefs.getFloat(KEY_PLAYBACK_SPEED, 1f).coerceIn(0.5f, 3f)
+        set(value) {
+            prefs.edit().putFloat(KEY_PLAYBACK_SPEED, value.coerceIn(0.5f, 3f)).apply()
+        }
+
     /* --------------------------- 工具方法 --------------------------- */
 
+    /**
+     * 仅重置配置与列表类数据：TMDB Key / 域名 / 采集站 / 收藏 / 历史 / 免责声明。
+     * 不清播放进度与倍速——它们属于观看数据与运行时状态，与「重置设置」语义分离。
+     */
     fun resetToDefaults() {
         prefs.edit()
             .remove(KEY_TMDB_API_KEY)
@@ -189,7 +251,9 @@ class AppConfig private constructor(context: Context) {
         "cmsDomains" to cmsDomains.joinToString(","),
         "disclaimerAccepted" to disclaimerAccepted.toString(),
         "historyCount" to watchHistory.size.toString(),
-        "favoriteCount" to favorites.size.toString()
+        "favoriteCount" to favorites.size.toString(),
+        "playbackSpeed" to playbackSpeed.toString(),
+        "playbackProgressCount" to playbackProgress.size.toString()
     )
 
     private fun maskKey(key: String): String {
@@ -208,6 +272,9 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_WATCH_HISTORY = "watch_history"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
+        private const val KEY_PLAYBACK_PROGRESS = "playback_progress"
+        private const val KEY_PLAYBACK_SPEED = "playback_speed"
+        private const val MAX_PROGRESS_ENTRIES = 200
 
         private val DEFAULT_TMDB_BASE_URL: String =
             BuildConfig.TMDB_BASE_URL.ifBlank { "https://api.themoviedb.org/3/" }
