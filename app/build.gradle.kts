@@ -19,7 +19,11 @@ fun secret(key: String, fallback: String = ""): String {
         ?: (project.findProperty(key) as String?)
         ?: System.getenv(key)
         ?: fallback
-    return raw.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+    return raw.trim()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\r", "")
+        .replace("\n", "\\n")
 }
 
 android {
@@ -48,7 +52,11 @@ android {
             "\"${secret("TMDB_IMAGE_BASE_URL", "https://image.tmdb.org/t/p/")}\""
         )
         buildConfigField("String", "TMDB_LANGUAGE", "\"${secret("TMDB_LANGUAGE", "zh-CN")}\"")
-        buildConfigField("String", "CMS_DOMAINS", "\"${secret("CMS_DOMAINS")}\"")
+
+        // 开源版不内置任何采集站，用户在设置页自行填写或导入。
+        buildConfigField("String", "CMS_DOMAINS", "\"\"")
+
+        buildConfigField("boolean", "IS_RELEASE", "false")
         buildConfigField("int", "HTTP_TIMEOUT_SECONDS", "20")
     }
 
