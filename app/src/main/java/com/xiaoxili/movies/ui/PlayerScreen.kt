@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,7 +35,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -58,9 +55,12 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -324,6 +326,14 @@ fun PlayerScreen(
         if (playerFullscreen) {
             playerFullscreen = false
         }
+    }
+
+    val handleExitPlayback: () -> Unit = {
+        viewModel.clearPlayback()
+        if (playerFullscreen) {
+            playerFullscreen = false
+        }
+        onBack()
     }
 
     BoxWithConstraints(
@@ -576,6 +586,7 @@ fun PlayerScreen(
                         playerFullscreen = !playerFullscreen
                     },
                     onClose = handleClosePlayback,
+                    onExitPlayback = handleExitPlayback,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -594,21 +605,29 @@ private fun PlayerPane(
     hasOtherSources: Boolean,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
+    onExitPlayback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val request = session.request
     val playUrl = session.playUrl
     val exoPlayer = session.player
 
+    val detailState by viewModel.detailState.collectAsState()
+    val autoNext by viewModel.autoNextEpisode.collectAsState()
+    val longPress2xEnabled by viewModel.longPressSpeed2x.collectAsState()
+    val rememberProgress by viewModel.rememberProgress.collectAsState()
+
     var errorMessage by remember(exoPlayer) { mutableStateOf<String?>(null) }
     var videoWidth by remember(exoPlayer) { mutableIntStateOf(0) }
     var videoHeight by remember(exoPlayer) { mutableIntStateOf(0) }
     var bitrateBps by remember(exoPlayer) { mutableLongStateOf(-1L) }
     var infoExpanded by remember { mutableStateOf(false) }
+    var settingsExpanded by remember { mutableStateOf(false) }
     var currentSpeed by remember(exoPlayer) {
         mutableFloatStateOf(viewModel.playbackSpeed.coerceIn(0.5f, 3f))
     }
     val latestSpeed by rememberUpdatedState(currentSpeed)
+    val longPress2xLatest by rememberUpdatedState(longPress2xEnabled)
     var longPressActive by remember(exoPlayer) { mutableStateOf(false) }
 
     val invalidUrl = playUrl.isBlank() || !playUrl.startsWith("http", ignoreCase = true)
@@ -634,6 +653,9 @@ private fun PlayerPane(
 
     BackHandler(enabled = infoExpanded) {
         infoExpanded = false
+    }
+    BackHandler(enabled = settingsExpanded) {
+        settingsExpanded = false
     }
 
     var isPlaying by remember(exoPlayer) { mutableStateOf(exoPlayer.isPlaying) }
@@ -745,6 +767,7 @@ private fun PlayerPane(
         errorMessage,
         isFullscreen,
         infoExpanded,
+        settingsExpanded,
         seekPositionMs
     ) {
         if (
@@ -752,7 +775,8 @@ private fun PlayerPane(
             isPlaying &&
             errorMessage == null &&
             seekPositionMs == null &&
-            !infoExpanded
+            !infoExpanded &&
+            !settingsExpanded
         ) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
@@ -835,11 +859,21 @@ private fun PlayerPane(
         controlsTick++
     }
 
-    val cycleSpeed: () -> Unit = {
-        val next = nextSpeed(currentSpeed)
-        currentSpeed = next
-        viewModel.setPlaybackSpeed(next)
-        controlsTick++
+    val displayedEpisodes = detailState.displayedEpisodes
+    val currentEpisodePos = displayedEpisodes.indexOfFirst { it.originalIndex == request.episodeIndex }
+    val hasPrevEpisode = currentEpisodePos > 0
+    val hasNextEpisode = currentEpisodePos >= 0 && currentEpisodePos < displayedEpisodes.lastIndex
+    val playPrevEpisode: () -> Unit = {
+        if (hasPrevEpisode) {
+            val target = displayedEpisodes[currentEpisodePos - 1].originalIndex
+            viewModel.playEpisode(request.sourceIndex, target)
+        }
+    }
+    val playNextEpisode: () -> Unit = {
+        if (hasNextEpisode) {
+            val target = displayedEpisodes[currentEpisodePos + 1].originalIndex
+            viewModel.playEpisode(request.sourceIndex, target)
+        }
     }
 
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
@@ -876,21 +910,6 @@ private fun PlayerPane(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (!isFullscreen) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(EMBEDDED_PROGRESS_TOUCH_HEIGHT)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.55f)
-                        )
-                    )
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -908,10 +927,12 @@ private fun PlayerPane(
                             seekBy(if (left) -SEEK_STEP_MS else SEEK_STEP_MS)
                         },
                         onLongPress = {
-                            longPressActive = true
-                            exoPlayer.setPlaybackSpeed(2f)
-                            controlsVisible = true
-                            controlsTick++
+                            if (longPress2xLatest) {
+                                longPressActive = true
+                                exoPlayer.setPlaybackSpeed(2f)
+                                controlsVisible = true
+                                controlsTick++
+                            }
                         },
                         onPress = {
                             tryAwaitRelease()
@@ -945,6 +966,10 @@ private fun PlayerPane(
                         infoExpanded = !infoExpanded
                         controlsTick++
                     },
+                    onToggleSettings = {
+                        settingsExpanded = true
+                        controlsTick++
+                    },
                     onToggleFullscreen = {
                         onToggleFullscreen()
                         controlsTick++
@@ -967,118 +992,136 @@ private fun PlayerPane(
                     onRewind = { seekBy(-SEEK_STEP_MS) },
                     onPlayPause = togglePlay,
                     onForward = { seekBy(SEEK_STEP_MS) },
-                    onSpeedClick = cycleSpeed,
+                    onSpeedClick = {
+                        val next = nextSpeed(currentSpeed)
+                        currentSpeed = next
+                        viewModel.setPlaybackSpeed(next)
+                        controlsTick++
+                    },
                     onInteraction = { controlsTick++ },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
         } else {
             if (controlsVisible && !infoExpanded) {
-                if (playbackState != Player.STATE_BUFFERING) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.22f),
-                                shape = CircleShape
-                            )
-                            .clickable(onClick = togglePlay),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onExitPlayback) {
                         Icon(
-                            imageVector = if (isPlaying) {
-                                Icons.Filled.Pause
-                            } else {
-                                Icons.Filled.PlayArrow
-                            },
-                            contentDescription = if (isPlaying) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = request.movieTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        infoExpanded = true
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "播放信息",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = {
+                        settingsExpanded = true
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "播放设置",
+                            tint = Color.White
                         )
                     }
                 }
 
-                Row(
+                if (playbackState != Player.STATE_BUFFERING) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .clickable(enabled = hasPrevEpisode, onClick = playPrevEpisode),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipPrevious,
+                                contentDescription = "上一集",
+                                tint = Color.White.copy(alpha = if (hasPrevEpisode) 1f else 0.3f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable(onClick = togglePlay),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) {
+                                    Icons.Filled.Pause
+                                } else {
+                                    Icons.Filled.PlayArrow
+                                },
+                                contentDescription = if (isPlaying) "暂停" else "播放",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .clickable(enabled = hasNextEpisode, onClick = playNextEpisode),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = "下一集",
+                                tint = Color.White.copy(alpha = if (hasNextEpisode) 1f else 0.3f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 8.dp,
-                            bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 4.dp
-                        ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(end = 4.dp, bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.22f),
-                                shape = CircleShape
-                            )
-                            .clickable(onClick = cycleSpeed),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = formatSpeed(currentSpeed),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.22f),
-                                shape = CircleShape
-                            )
-                            .clickable {
-                                infoExpanded = !infoExpanded
-                                controlsVisible = true
-                                controlsTick++
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = "播放信息",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.22f),
-                                shape = CircleShape
-                            )
-                            .clickable {
-                                onToggleFullscreen()
-                                controlsTick++
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
+                    IconButton(onClick = {
+                        onToggleFullscreen()
+                        controlsTick++
+                    }) {
                         Icon(
                             imageVector = Icons.Filled.Fullscreen,
                             contentDescription = "全屏",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            tint = Color.White
                         )
                     }
                 }
@@ -1111,6 +1154,26 @@ private fun PlayerPane(
                     controlsTick++
                 },
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (settingsExpanded) {
+            PlaybackSettingsDialog(
+                currentSpeed = currentSpeed,
+                autoNext = autoNext,
+                longPress2x = longPress2xEnabled,
+                rememberProgress = rememberProgress,
+                onSelectSpeed = { speed ->
+                    currentSpeed = speed
+                    viewModel.setPlaybackSpeed(speed)
+                },
+                onToggleAutoNext = { viewModel.setAutoNextEpisode(it) },
+                onToggleLongPress = { viewModel.setLongPressSpeed2x(it) },
+                onToggleRemember = { viewModel.setRememberProgress(it) },
+                onDismiss = {
+                    settingsExpanded = false
+                    controlsTick++
+                }
             )
         }
 
@@ -1177,6 +1240,139 @@ private fun PlayerPane(
     }
 }
 
+/* ------------------------------ 播放设置弹窗 ------------------------------ */
+
+@Composable
+private fun PlaybackSettingsDialog(
+    currentSpeed: Float,
+    autoNext: Boolean,
+    longPress2x: Boolean,
+    rememberProgress: Boolean,
+    onSelectSpeed: (Float) -> Unit,
+    onToggleAutoNext: (Boolean) -> Unit,
+    onToggleLongPress: (Boolean) -> Unit,
+    onToggleRemember: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 3.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "播放设置",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Text(
+                    text = "倍速",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SPEED_OPTIONS.forEach { speed ->
+                        val selected = speed == currentSpeed
+                        Surface(
+                            onClick = { onSelectSpeed(speed) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier.height(36.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatSpeed(speed),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingSwitchRow(
+                    label = "自动下一集",
+                    checked = autoNext,
+                    onCheckedChange = onToggleAutoNext
+                )
+                SettingSwitchRow(
+                    label = "长按 2x 倍速",
+                    checked = longPress2x,
+                    onCheckedChange = onToggleLongPress
+                )
+                SettingSwitchRow(
+                    label = "记住播放进度",
+                    checked = rememberProgress,
+                    onCheckedChange = onToggleRemember
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("关闭")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
 /* ------------------------------ 控制层与信息面板 ------------------------------ */
 
 @Composable
@@ -1186,6 +1382,7 @@ private fun PlayerTopBar(
     isFullscreen: Boolean,
     onBack: () -> Unit,
     onToggleInfo: () -> Unit,
+    onToggleSettings: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onInteraction: () -> Unit
 ) {
@@ -1235,6 +1432,14 @@ private fun PlayerTopBar(
             )
         }
 
+        IconButton(onClick = onToggleSettings) {
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = "播放设置",
+                tint = Color.White
+            )
+        }
+
         IconButton(onClick = onToggleFullscreen) {
             Icon(
                 imageVector = if (isFullscreen) {
@@ -1274,14 +1479,6 @@ private fun PlayerControlBar(
         modifier = modifier
             .fillMaxWidth()
             .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.72f)
-                    )
-                )
-            )
     ) {
         Column(
             modifier = Modifier
@@ -1404,9 +1601,9 @@ private fun PlayerProgressBar(
     modifier: Modifier = Modifier,
     touchHeight: Dp = 28.dp
 ) {
-    val playedColor = Color.White
-    val bufferedColor = Color.White.copy(alpha = 0.30f)
-    val trackColor = Color.White.copy(alpha = 0.16f)
+    val playedColor = Color(0xFFF5F7FA)
+    val bufferedColor = Color.White.copy(alpha = 0.42f)
+    val trackColor = Color.White.copy(alpha = 0.22f)
     val currentOnSeekPreview by rememberUpdatedState(onSeekPreview)
     val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
@@ -1447,7 +1644,7 @@ private fun PlayerProgressBar(
                 }
             }
     ) {
-        val lineHeight = 3.dp.toPx()
+        val lineHeight = 5.dp.toPx()
         val lineTop = size.height - lineHeight
         val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
 
@@ -1481,7 +1678,7 @@ private fun PlayerProgressBar(
         if (enabled) {
             val centerY = lineTop + lineHeight / 2f
             val centerX = size.width * played
-            val thumbRadius = if (isSeeking) 7.dp.toPx() else 5.dp.toPx()
+            val thumbRadius = if (isSeeking) 8.dp.toPx() else 6.dp.toPx()
             if (isSeeking) {
                 drawCircle(
                     color = playedColor.copy(alpha = 0.25f),
@@ -1683,7 +1880,11 @@ private fun SourceSectionHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private sealed interface SourceCell {
+    data class Source(val index: Int, val ref: CmsSourceRef) : SourceCell
+    object More : SourceCell
+}
+
 @Composable
 private fun SourceSelector(
     state: DetailUiState,
@@ -1695,6 +1896,17 @@ private fun SourceSelector(
     val shouldCollapse = total > COLLAPSED_SOURCE_COUNT
     val selectedOutOfCollapsed = state.selectedSourceIndex >= COLLAPSED_SOURCE_COUNT
     val showAll = expanded || !shouldCollapse || selectedOutOfCollapsed
+
+    val cells: List<SourceCell> = buildList {
+        sources.forEachIndexed { index, ref ->
+            if (showAll || index < COLLAPSED_SOURCE_COUNT) {
+                add(SourceCell.Source(index, ref))
+            }
+        }
+        if (shouldCollapse && !selectedOutOfCollapsed) {
+            add(SourceCell.More)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1715,26 +1927,32 @@ private fun SourceSelector(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            sources.forEachIndexed { index, ref ->
-                val visible = showAll || index < COLLAPSED_SOURCE_COUNT
-                if (visible) {
-                    SourceLineButton(
-                        label = sourceButtonLabel(ref, index),
-                        isSelected = state.selectedSourceIndex == index,
-                        onClick = { onSelect(index) }
-                    )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            cells.chunked(3).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    row.forEach { cell ->
+                        when (cell) {
+                            is SourceCell.Source -> SourceLineButton(
+                                label = "线路 ${cell.index + 1}",
+                                isSelected = state.selectedSourceIndex == cell.index,
+                                onClick = { onSelect(cell.index) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SourceCell.More -> SourceLineButton(
+                                label = if (expanded) "收起" else "更多 ${total - COLLAPSED_SOURCE_COUNT}",
+                                isSelected = false,
+                                onClick = { expanded = !expanded },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    repeat(3 - row.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
-            }
-            if (shouldCollapse && !selectedOutOfCollapsed) {
-                SourceLineButton(
-                    label = if (expanded) "收起" else "更多 ${total - COLLAPSED_SOURCE_COUNT}",
-                    isSelected = false,
-                    onClick = { expanded = !expanded }
-                )
             }
         }
 
@@ -1743,11 +1961,6 @@ private fun SourceSelector(
             SelectedSourceInfo(ref = ref)
         }
     }
-}
-
-private fun sourceButtonLabel(ref: CmsSourceRef, index: Int): String {
-    val name = ref.source.name.trim()
-    return name.ifBlank { "线路 ${index + 1}" }
 }
 
 @Composable
@@ -1785,13 +1998,12 @@ private fun SelectedSourceInfo(ref: CmsSourceRef) {
 private fun SourceLineButton(
     label: String,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier
-            .widthIn(max = 180.dp)
-            .semantics { this.selected = isSelected },
+        modifier = modifier.semantics { this.selected = isSelected },
         shape = RoundedCornerShape(10.dp),
         color = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer
@@ -1815,7 +2027,7 @@ private fun SourceLineButton(
         Box(
             modifier = Modifier
                 .height(40.dp)
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
