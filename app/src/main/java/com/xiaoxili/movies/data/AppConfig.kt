@@ -7,7 +7,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
- * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史。
+ * 本地配置中心：TMDB Key / TMDB 域名 / 纯苹果CMS 采集站基础域名列表 / 收藏 / 观看历史 / 免责声明同意状态。
  */
 class AppConfig private constructor(context: Context) {
 
@@ -81,6 +81,14 @@ class AppConfig private constructor(context: Context) {
     fun removeCmsDomain(domain: String) {
         cmsDomains = cmsDomains.filterNot { it.equals(domain.trim(), ignoreCase = true) }
     }
+
+    /* --------------------------- 免责声明 --------------------------- */
+
+    var disclaimerAccepted: Boolean
+        get() = prefs.getBoolean(KEY_DISCLAIMER_ACCEPTED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DISCLAIMER_ACCEPTED, value).apply()
+        }
 
     /* --------------------------- 收藏 --------------------------- */
 
@@ -169,6 +177,7 @@ class AppConfig private constructor(context: Context) {
             .remove(KEY_CMS_DOMAINS)
             .remove(KEY_WATCH_HISTORY)
             .remove(KEY_FAVORITES)
+            .remove(KEY_DISCLAIMER_ACCEPTED)
             .apply()
     }
 
@@ -178,6 +187,7 @@ class AppConfig private constructor(context: Context) {
         "tmdbImageBaseUrl" to tmdbImageBaseUrl,
         "tmdbLanguage" to tmdbLanguage,
         "cmsDomains" to cmsDomains.joinToString(","),
+        "disclaimerAccepted" to disclaimerAccepted.toString(),
         "historyCount" to watchHistory.size.toString(),
         "favoriteCount" to favorites.size.toString()
     )
@@ -197,6 +207,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_CMS_DOMAINS = "cms_domains"
         private const val KEY_WATCH_HISTORY = "watch_history"
         private const val KEY_FAVORITES = "favorites"
+        private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
 
         private val DEFAULT_TMDB_BASE_URL: String =
             BuildConfig.TMDB_BASE_URL.ifBlank { "https://api.themoviedb.org/3/" }
