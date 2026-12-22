@@ -13,15 +13,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -40,6 +43,14 @@ import androidx.compose.ui.unit.dp
 import com.xiaoxili.movies.data.AppConfig
 import com.xiaoxili.movies.data.CmsApi
 import kotlinx.coroutines.launch
+
+private const val DISCLAIMER_TEXT = """本软件为开源影视聚合播放器框架，仅提供界面与播放能力，不生产、不存储、不托管、不内置任何影视内容、采集站接口或 TMDB API Key。
+
+1. 所有片源地址、采集站域名、TVBox 配置均由用户自行填写和配置。用户应自行确认所配置来源的合法性与稳定性，并自行承担由此产生的全部责任。
+2. 本软件不提供任何破解、盗版或规避版权保护的技术。请遵守所在地区法律法规及版权规定，仅将本软件用于个人学习、研究与合法内容播放。
+3. 影视元数据来自 TMDB，相关版权归 TMDB 及其权利人所有；播放地址由用户配置的第三方采集站提供，本软件无法控制其内容。
+4. 因使用本软件或配置第三方来源导致的任何版权纠纷、数据丢失、设备损坏或其他损失，均由用户自行承担，软件作者与贡献者不承担任何责任。
+5. 若你不同意上述条款，请立即停止使用并卸载本软件。继续使用或点击“我已阅读并同意”即表示你已理解并接受本声明。"""
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +77,46 @@ fun SettingsScreen(
     var isImporting by remember { mutableStateOf(false) }
     var importMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var importIsError by rememberSaveable { mutableStateOf(false) }
+
+    var disclaimerAccepted by remember {
+        mutableStateOf(AppConfig.get(context).disclaimerAccepted)
+    }
+    var showDisclaimerDialog by remember { mutableStateOf(false) }
+
+    if (showDisclaimerDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisclaimerDialog = false },
+            title = { Text("免责声明与使用协议") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = DISCLAIMER_TEXT,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AppConfig.get(context).disclaimerAccepted = true
+                        disclaimerAccepted = true
+                        showDisclaimerDialog = false
+                    }
+                ) {
+                    Text("我已阅读并同意")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisclaimerDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -100,6 +151,37 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            Text(
+                text = "免责声明",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "本软件不内置任何影视内容、采集站接口或 API Key。所有片源与配置均由用户自行提供，使用风险由用户自行承担。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { showDisclaimerDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (disclaimerAccepted) {
+                        "已阅读并同意免责声明（点击查看）"
+                    } else {
+                        "查看并同意免责声明"
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Spacer(modifier = Modifier.height(22.dp))
+
             Text(
                 text = "TMDB API Key",
                 style = MaterialTheme.typography.titleMedium,
