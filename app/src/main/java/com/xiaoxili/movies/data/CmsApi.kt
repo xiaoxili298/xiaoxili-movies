@@ -6,19 +6,50 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.logging.HttpLoggingInterceptor
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/* --------------------------- TVBox 配置模型 --------------------------- */
+
+@Serializable
+data class TvBoxConfig(
+    val sites: List<TvBoxSite> = emptyList(),
+    val sources: List<TvBoxSite> = emptyList(),
+    val urls: List<JsonElement> = emptyList()
+)
+
+@Serializable
+data class TvBoxSite(
+    val type: JsonElement? = null,
+    val api: String = "",
+    val name: String = ""
+) {
+    fun isCmsType(): Boolean {
+        val element = type ?: return false
+        if (element !is JsonPrimitive) return false
+        if (element.intOrNull == 1) return true
+        return element.contentOrNull?.trim() == "1"
+    }
+}
 
 /* --------------------------- 匹配与过滤规则 --------------------------- */
 
@@ -139,10 +170,91 @@ private fun isSafeTitleVariant(candidate: String, keyword: String, year: Int): B
     return cleaned.isEmpty()
 }
 
+private fun normalizeCmsBaseDomain(api: String): String? {
+    val parsed = api.trim().toHttpUrlOrNull() ?: return null
+    return parsed.newBuilder()
+        .encodedPath("/")
+        .query(null)
+        .fragment(null)
+        .build()
+        .toString()
+        .trimEnd('/')
+}
+
 class CmsApi(
     private val config: AppConfig,
     private val client: OkHttpClient = defaultClient()
 ) {
+
+    /* --------------------------- TVBox 导入 --------------------------- */
+
+    suspend fun fetchTvBoxApis(url: String): List<String> {
+        return fetchTvBoxApisInternal(url.trim(), depth = 0)
+    }
+
+    private suspend fun fetchTvBoxApisInternal(url: String, depth: Int): List<String> {
+        if (url.isBlank() || depth > 2) return emptyList()
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "XiaoxiliMovies/${BuildConfig.VERSION_NAME} (Android)")
+            .get()
+            .build()
+
+        val body = executeText(request)
+        val tvBoxConfig = try {
+            json.decodeFromString(TvBoxConfig.serializer(), body)
+        } catch (e: Exception) {
+            throw CmsException("TVBox JSON 解析失败：${e.message}")
+        }
+
+        val direct = (tvBoxConfig.sites + tvBoxConfig.sources)
+            .filter { it.isCmsType() && it.api.isNotBlank() }
+            .map { it.api.trim() }
+            .filter {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+            .mapNotNull { normalizeCmsBaseDomain(it) }
+            .distinct()
+
+        if (direct.isNotEmpty()) return direct
+
+        val subUrls = tvBoxConfig.urls
+            .mapNotNull { element ->
+                when {
+                    element is JsonPrimitive && element.isString -> element.content
+                    element is JsonObject -> element["url"]?.jsonPrimitive?.contentOrNull
+                    else -> null
+                }
+            }
+            .map { it.trim() }
+            .filter {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+            .distinct()
+            .take(10)
+
+        if (subUrls.isEmpty()) return emptyList()
+
+        val nested = supervisorScope {
+            subUrls.map { subUrl ->
+                async {
+                    try {
+                        fetchTvBoxApisInternal(subUrl, depth + 1)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll()
+        }
+
+        return nested.flatten().distinct()
+    }
 
     /* --------------------------- 聚合搜索 --------------------------- */
 
@@ -218,7 +330,6 @@ class CmsApi(
 
         val failedSites = mutableListOf<String>()
 
-        // 阶段 1：先搜主剧名，不带季号。
         val mainOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
             domains.map { domain ->
                 async {
@@ -256,7 +367,6 @@ class CmsApi(
             }
         }
 
-        // 阶段 2：主剧名没命中明确当前季，再按季关键词搜。
         val seasonKeywords = buildTvSeasonKeywords(title, originalTitle, seasonNumber).take(4)
         if (seasonKeywords.isNotEmpty()) {
             val seasonOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
@@ -300,7 +410,6 @@ class CmsApi(
             }
         }
 
-        // 阶段 3：再用英文原名/副标题名搜一次主名。
         val altTitle = originalTitle?.trim()
         if (!altTitle.isNullOrBlank() && altTitle != keyword) {
             val altOutcomes: List<Pair<String, List<CmsMatch>?>> = supervisorScope {
