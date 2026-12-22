@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.view.LayoutInflater
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -98,6 +99,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +113,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
@@ -125,19 +129,21 @@ import com.xiaoxili.movies.EpisodeViewMode
 import com.xiaoxili.movies.MainViewModel
 import com.xiaoxili.movies.PlaybackRequest
 import com.xiaoxili.movies.PlayerSession
+import com.xiaoxili.movies.R
 import com.xiaoxili.movies.data.MediaType
 import com.xiaoxili.movies.data.TmdbMovieSummary
 import com.xiaoxili.movies.data.TmdbTvSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
+import kotlin.math.abs
 
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private val PlayerAccent = Color(0xFFE8B66B)
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
 private const val COLLAPSED_SOURCE_COUNT = 5
-private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 40.dp
+private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 28.dp
 private val PLAYER_TRANSITION_HEIGHT = 20.dp
 private val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -673,14 +679,29 @@ private fun PlayerPane(
     var controlsVisible by remember(exoPlayer) { mutableStateOf(true) }
     var controlsTick by remember(exoPlayer) { mutableIntStateOf(0) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (exoPlayer.isPlaying) {
+                    exoPlayer.pause()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(session.loadToken) {
         errorMessage = null
         videoWidth = 0
         videoHeight = 0
         bitrateBps = -1L
-        positionMs = 0L
-        bufferedPositionMs = 0L
-        durationMs = 0L
+        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+        durationMs = exoPlayer.duration.coerceAtLeast(0L)
         seekPositionMs = null
         controlsVisible = true
         infoExpanded = false
@@ -688,7 +709,9 @@ private fun PlayerPane(
     }
 
     LaunchedEffect(exoPlayer, currentSpeed) {
-        exoPlayer.setPlaybackSpeed(currentSpeed)
+        if (abs(exoPlayer.playbackParameters.speed - currentSpeed) > 0.001f) {
+            exoPlayer.setPlaybackSpeed(currentSpeed)
+        }
     }
 
     DisposableEffect(exoPlayer) {
@@ -892,7 +915,9 @@ private fun PlayerPane(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val view = LayoutInflater.from(ctx)
+                    .inflate(R.layout.view_player, null) as PlayerView
+                view.apply {
                     setUseController(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
@@ -1112,18 +1137,24 @@ private fun PlayerPane(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 4.dp)
-                ) {
-                    IconButton(onClick = {
-                        onToggleFullscreen()
-                        controlsTick++
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Fullscreen,
-                            contentDescription = "全屏",
-                            tint = Color.White
+                        .padding(
+                            end = 2.dp,
+                            bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 2.dp
                         )
-                    }
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onToggleFullscreen()
+                            controlsTick++
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Fullscreen,
+                        contentDescription = "全屏",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
 
                 PlayerProgressBar(
