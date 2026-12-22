@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
@@ -109,6 +110,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -629,6 +631,7 @@ private fun PlayerPane(
     var bitrateBps by remember(exoPlayer) { mutableLongStateOf(-1L) }
     var infoExpanded by remember { mutableStateOf(false) }
     var settingsExpanded by remember { mutableStateOf(false) }
+    var sourceEpisodeDialogExpanded by remember { mutableStateOf(false) }
     var currentSpeed by remember(exoPlayer) {
         mutableFloatStateOf(viewModel.playbackSpeed.coerceIn(0.5f, 3f))
     }
@@ -791,6 +794,7 @@ private fun PlayerPane(
         isFullscreen,
         infoExpanded,
         settingsExpanded,
+        sourceEpisodeDialogExpanded,
         seekPositionMs
     ) {
         if (
@@ -799,7 +803,8 @@ private fun PlayerPane(
             errorMessage == null &&
             seekPositionMs == null &&
             !infoExpanded &&
-            !settingsExpanded
+            !settingsExpanded &&
+            !sourceEpisodeDialogExpanded
         ) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
@@ -987,6 +992,10 @@ private fun PlayerPane(
                     infoExpanded = infoExpanded,
                     isFullscreen = true,
                     onBack = onToggleFullscreen,
+                    onOpenSourceEpisode = {
+                        sourceEpisodeDialogExpanded = true
+                        controlsTick++
+                    },
                     onToggleInfo = {
                         infoExpanded = !infoExpanded
                         controlsTick++
@@ -1208,6 +1217,25 @@ private fun PlayerPane(
             )
         }
 
+        if (sourceEpisodeDialogExpanded) {
+            FullscreenSourceEpisodeDialog(
+                state = detailState,
+                onSelectSource = viewModel::selectSource,
+                onEpisodeClick = { sourceIndex, episodeIndex ->
+                    viewModel.playEpisode(sourceIndex, episodeIndex)
+                    sourceEpisodeDialogExpanded = false
+                    controlsTick++
+                },
+                onSeasonSelect = viewModel::selectTvSeason,
+                onEpisodeModeSelect = viewModel::selectEpisodeViewMode,
+                onRetrySearch = viewModel::retryCmsSearch,
+                onDismiss = {
+                    sourceEpisodeDialogExpanded = false
+                    controlsTick++
+                }
+            )
+        }
+
         val currentError = errorMessage
         if (currentError != null) {
             Box(
@@ -1263,6 +1291,107 @@ private fun PlayerPane(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("重试")
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------ 全屏选集与换源弹窗 ------------------------------ */
+
+@Composable
+private fun FullscreenSourceEpisodeDialog(
+    state: DetailUiState,
+    onSelectSource: (Int) -> Unit,
+    onEpisodeClick: (Int, Int) -> Unit,
+    onSeasonSelect: (Int) -> Unit,
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit,
+    onRetrySearch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .fillMaxHeight(0.88f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 3.dp
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "选集与换源",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    when {
+                        state.isSearchingSources -> {
+                            LoadingCard("正在聚合搜索采集站…")
+                        }
+
+                        state.cmsError != null -> {
+                            ErrorCard(
+                                message = state.cmsError.orEmpty(),
+                                actionLabel = "重新搜索",
+                                onAction = onRetrySearch
+                            )
+                        }
+
+                        state.matches.isEmpty() -> {
+                            InfoCard(
+                                title = "没有找到可用线路",
+                                message = buildString {
+                                    append("采集站未匹配到「")
+                                    append(state.movieTitle)
+                                    state.movieYear?.let { append(" ($it)") }
+                                    append("」的片源。")
+                                },
+                                tone = InfoTone.Neutral
+                            )
+                        }
+
+                        else -> {
+                            SourceSelector(state = state, onSelect = onSelectSource)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            EpisodeSelector(
+                                state = state,
+                                onEpisodeClick = onEpisodeClick,
+                                onSeasonSelect = onSeasonSelect,
+                                onEpisodeModeSelect = onEpisodeModeSelect
+                            )
                         }
                     }
                 }
@@ -1412,6 +1541,7 @@ private fun PlayerTopBar(
     infoExpanded: Boolean,
     isFullscreen: Boolean,
     onBack: () -> Unit,
+    onOpenSourceEpisode: () -> Unit,
     onToggleInfo: () -> Unit,
     onToggleSettings: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -1454,6 +1584,14 @@ private fun PlayerTopBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+
+        IconButton(onClick = onOpenSourceEpisode) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.List,
+                contentDescription = "选集与换源",
+                tint = Color.White
+            )
+        }
 
         IconButton(onClick = onToggleInfo) {
             Icon(
@@ -1518,27 +1656,8 @@ private fun PlayerControlBar(
                     interactionSource = interactionSource,
                     indication = null
                 ) { onInteraction() }
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatTime(currentPositionMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 6.dp)
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = formatTime(durationMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(end = 6.dp)
-                )
-            }
-
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.align(Alignment.Center),
@@ -1605,18 +1724,39 @@ private fun PlayerControlBar(
                     }
                 }
             }
-        }
 
-        PlayerProgressBar(
-            progressFraction = progressFraction,
-            bufferedFraction = bufferedFraction,
-            enabled = durationMs > 0L,
-            isSeeking = isSeeking,
-            onSeekPreview = onSeekPreview,
-            onSeekCommit = onSeekCommit,
-            onSeekCancel = onSeekCancel,
-            modifier = Modifier.fillMaxWidth()
-        )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatTime(currentPositionMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                PlayerProgressBar(
+                    progressFraction = progressFraction,
+                    bufferedFraction = bufferedFraction,
+                    enabled = durationMs > 0L,
+                    isSeeking = isSeeking,
+                    onSeekPreview = onSeekPreview,
+                    onSeekCommit = onSeekCommit,
+                    onSeekCancel = onSeekCancel,
+                    modifier = Modifier.weight(1f),
+                    touchHeight = 24.dp,
+                    centerLine = true
+                )
+                Text(
+                    text = formatTime(durationMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        }
     }
 }
 
@@ -1630,7 +1770,8 @@ private fun PlayerProgressBar(
     onSeekCommit: (Float) -> Unit,
     onSeekCancel: () -> Unit,
     modifier: Modifier = Modifier,
-    touchHeight: Dp = 28.dp
+    touchHeight: Dp = 28.dp,
+    centerLine: Boolean = false
 ) {
     val playedColor = Color(0xFFF5F7FA)
     val bufferedColor = Color.White.copy(alpha = 0.42f)
@@ -1676,7 +1817,11 @@ private fun PlayerProgressBar(
             }
     ) {
         val lineHeight = 5.dp.toPx()
-        val lineTop = size.height - lineHeight
+        val lineTop = if (centerLine) {
+            (size.height - lineHeight) / 2f
+        } else {
+            size.height - lineHeight
+        }
         val radius = CornerRadius(lineHeight / 2f, lineHeight / 2f)
 
         drawRoundRect(
