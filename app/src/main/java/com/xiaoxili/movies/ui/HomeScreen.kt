@@ -171,8 +171,35 @@ fun HomeScreen(
         }
     }
 
-    val tvGridState = key(tvState.tab, tvState.filter) {
-        rememberLazyGridState()
+    val tvGridState = key(
+        tvState.tvScrollResetVersion,
+        tvState.tab,
+        tvState.filter
+    ) {
+        rememberLazyGridState(
+            initialFirstVisibleItemIndex = tvState.tvScrollIndex,
+            initialFirstVisibleItemScrollOffset = tvState.tvScrollOffset
+        )
+    }
+
+    DisposableEffect(
+        tvGridState,
+        tvState.tab,
+        tvState.filter,
+        tvState.tvScrollResetVersion
+    ) {
+        val tab = tvState.tab
+        val filter = tvState.filter
+        val resetVersion = tvState.tvScrollResetVersion
+        onDispose {
+            viewModel.saveTvScrollPosition(
+                tab = tab,
+                filter = filter,
+                resetVersion = resetVersion,
+                index = tvGridState.firstVisibleItemIndex,
+                offset = tvGridState.firstVisibleItemScrollOffset
+            )
+        }
     }
 
     val movieSearchGridState = key(homeState.searchQuery) { rememberLazyGridState() }
