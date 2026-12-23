@@ -48,8 +48,6 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -253,14 +251,15 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = CinemaSpacing.ScreenH, end = CinemaSpacing.ScreenH, top = 10.dp)
+                    .padding(top = 10.dp)
             ) {
                 TopSearchRow(
                     query = activeQuery,
                     onQueryChange = onQueryChange,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    modifier = Modifier.padding(horizontal = CinemaSpacing.ScreenH)
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 PrimaryNav(
                     section = section,
                     onSelect = viewModel::selectHomeSection
@@ -445,11 +444,12 @@ fun HomeScreen(
 private fun TopSearchRow(
     query: String,
     onQueryChange: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val extraColors = LocalCinemaColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SearchField(
@@ -462,8 +462,8 @@ private fun TopSearchRow(
 
         Surface(
             onClick = onOpenSettings,
-            modifier = Modifier.size(48.dp),
-            shape = RoundedCornerShape(CinemaRadius.Item),
+            modifier = Modifier.size(44.dp),
+            shape = RoundedCornerShape(CinemaRadius.Input),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, extraColors.cardBorder)
         ) {
@@ -471,6 +471,7 @@ private fun TopSearchRow(
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = "设置",
+                    modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -486,7 +487,7 @@ private fun SearchField(
 ) {
     val extraColors = LocalCinemaColors.current
     Surface(
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(44.dp),
         shape = RoundedCornerShape(CinemaRadius.Input),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, extraColors.cardBorder)
@@ -545,51 +546,54 @@ private fun PrimaryNav(
     section: HomeSection,
     onSelect: (HomeSection) -> Unit
 ) {
-    val extraColors = LocalCinemaColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        HomeSection.entries.forEach { item ->
-            val selected = section == item
-            Surface(
-                onClick = { onSelect(item) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(CinemaRadius.Item),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                contentColor = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        extraColors.cardBorder
-                    }
-                )
-            ) {
-                Box(
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CinemaSpacing.ScreenH),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            HomeSection.entries.forEach { item ->
+                val selected = section == item
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .clickable { onSelect(item) }
+                        .padding(top = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = item.label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
                     )
                 }
             }
         }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
     }
 }
 
@@ -644,7 +648,7 @@ private fun MediaGridSection(
                         isTv = isTv,
                         onTabSelect = onTabSelect
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     FilterRow(
                         activeFilterCount = activeFilterCount,
                         filterExpanded = filterExpanded,
@@ -664,8 +668,7 @@ private fun MediaGridSection(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 
@@ -722,47 +725,18 @@ private fun SecondaryTabs(
     isTv: Boolean,
     onTabSelect: (HomeTab) -> Unit
 ) {
-    val extraColors = LocalCinemaColors.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HomeTab.entries.forEach { item ->
-            val selected = tab == item
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(vertical = 2.dp)
+    ) {
+        items(HomeTab.entries.size, key = { "sort-${HomeTab.entries[it].name}" }) { index ->
+            val item = HomeTab.entries[index]
             val label = if (isTv && item == HomeTab.NOW_PLAYING) "热播" else item.label
-            Surface(
-                onClick = { onTabSelect(item) },
-                shape = RoundedCornerShape(CinemaRadius.Pill),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                contentColor = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        extraColors.cardBorder
-                    }
-                )
-            ) {
-                Box(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
+            FilterOptionItem(
+                label = label,
+                selected = tab == item,
+                onClick = { onTabSelect(item) }
+            )
         }
     }
 }
@@ -775,47 +749,55 @@ private fun FilterRow(
     summary: String,
     onResetFilter: () -> Unit
 ) {
-    val extraColors = LocalCinemaColors.current
+    val active = activeFilterCount > 0
+    val fg = if (active) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val bg = if (active) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            onClick = onToggleFilter,
-            shape = RoundedCornerShape(CinemaRadius.Pill),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, extraColors.cardBorder)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(bg)
+                .clickable(onClick = onToggleFilter)
+                .height(32.dp)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .height(34.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Tune,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (activeFilterCount > 0) "筛选 $activeFilterCount" else "筛选",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                Icon(
-                    imageVector = if (filterExpanded) {
-                        Icons.Outlined.ExpandLess
-                    } else {
-                        Icons.Outlined.ExpandMore
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = fg
+            )
+            Text(
+                text = if (active) "筛选 $activeFilterCount" else "筛选",
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = if (filterExpanded) {
+                    Icons.Outlined.ExpandLess
+                } else {
+                    Icons.Outlined.ExpandMore
+                },
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = fg
+            )
         }
 
         Spacer(modifier = Modifier.width(8.dp))
@@ -833,7 +815,7 @@ private fun FilterRow(
             Spacer(modifier = Modifier.weight(1f))
         }
 
-        if (activeFilterCount > 0) {
+        if (active) {
             TextButton(
                 onClick = onResetFilter,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -854,30 +836,42 @@ private fun FilterPanel(
     onYearSelect: (Int?) -> Unit,
     onRegionSelect: (String?) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        FilterSectionTitle("类型")
+    val genres = genreOptions.filter { it.second != null }
+    val regions = regionOptions.filter { it.second != null }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(genreOptions.size, key = { "genre-$it" }) { index ->
-                val (label, value) = genreOptions[index]
-                SelectableChip(
+            item(key = "genre-all") {
+                FilterOptionItem(
+                    label = "全部",
+                    selected = filter.genreId == null,
+                    onClick = { onGenreSelect(null) }
+                )
+            }
+            items(genres.size, key = { "genre-${genres[it].second}" }) { index ->
+                val (label, id) = genres[index]
+                FilterOptionItem(
                     label = label,
-                    selected = filter.genreId == value,
-                    onClick = { onGenreSelect(value) }
+                    selected = filter.genreId == id,
+                    onClick = { onGenreSelect(id) }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        FilterSectionTitle("年份")
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             item(key = "year-all") {
-                SelectableChip(
+                FilterOptionItem(
                     label = "全部",
                     selected = filter.year == null,
                     onClick = { onYearSelect(null) }
@@ -885,7 +879,7 @@ private fun FilterPanel(
             }
             items(yearOptions.size, key = { "year-${yearOptions[it]}" }) { index ->
                 val year = yearOptions[index]
-                SelectableChip(
+                FilterOptionItem(
                     label = year.toString(),
                     selected = filter.year == year,
                     onClick = { onYearSelect(year) }
@@ -893,54 +887,63 @@ private fun FilterPanel(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        FilterSectionTitle("地区")
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(regionOptions.size, key = { "region-$it" }) { index ->
-                val (label, code) = regionOptions[index]
-                SelectableChip(
+            item(key = "region-all") {
+                FilterOptionItem(
+                    label = "全部",
+                    selected = filter.region == null,
+                    onClick = { onRegionSelect(null) }
+                )
+            }
+            items(regions.size, key = { "region-${regions[it].second}" }) { index ->
+                val (label, code) = regions[index]
+                FilterOptionItem(
                     label = label,
                     selected = filter.region == code,
                     onClick = { onRegionSelect(code) }
                 )
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun FilterSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
-    )
-}
-
-@Composable
-private fun SelectableChip(
+private fun FilterOptionItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = {
-            Text(text = label, style = MaterialTheme.typography.labelSmall)
-        },
-        shape = RoundedCornerShape(CinemaRadius.Chip),
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    Color.Transparent
+                }
+            )
+            .clickable(onClick = onClick)
+            .height(32.dp)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
         )
-    )
+    }
 }
 
 private fun buildFilterSummary(
