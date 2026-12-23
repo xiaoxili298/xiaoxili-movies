@@ -1,5 +1,7 @@
 package com.xiaoxili.movies.ui
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -226,6 +229,14 @@ private fun ThemeOptionChip(
     }
 }
 
+private fun readClipboardText(context: Context): String {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return ""
+    val clip = clipboard.primaryClip ?: return ""
+    if (clip.itemCount <= 0) return ""
+    return clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -254,6 +265,7 @@ fun SettingsScreen(
         mutableStateOf(config.cmsDomains.joinToString("\n"))
     }
     var cmsSaveMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var cmsMessageIsError by rememberSaveable { mutableStateOf(false) }
 
     var tvBoxUrl by rememberSaveable { mutableStateOf("") }
     var isImporting by remember { mutableStateOf(false) }
@@ -486,15 +498,36 @@ fun SettingsScreen(
                                     },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     trailingIcon = {
-                                        IconButton(onClick = { showKey = !showKey }) {
-                                            Icon(
-                                                imageVector = if (showKey) {
-                                                    Icons.Outlined.VisibilityOff
-                                                } else {
-                                                    Icons.Outlined.Visibility
-                                                },
-                                                contentDescription = if (showKey) "隐藏 Key" else "显示 Key"
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    val pasted = readClipboardText(context)
+                                                    if (pasted.isEmpty()) {
+                                                        errorText = "剪贴板为空"
+                                                    } else {
+                                                        apiKey = pasted
+                                                        errorText = null
+                                                        tmdbSavedFeedback = false
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ContentPaste,
+                                                    contentDescription = "粘贴",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = { showKey = !showKey }) {
+                                                Icon(
+                                                    imageVector = if (showKey) {
+                                                        Icons.Outlined.VisibilityOff
+                                                    } else {
+                                                        Icons.Outlined.Visibility
+                                                    },
+                                                    contentDescription = if (showKey) "隐藏 Key" else "显示 Key",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 )
@@ -573,7 +606,10 @@ fun SettingsScreen(
                                     value = cmsDomainsInput,
                                     onValueChange = {
                                         cmsDomainsInput = it
-                                        if (cmsSaveMessage != null) cmsSaveMessage = null
+                                        if (cmsSaveMessage != null) {
+                                            cmsSaveMessage = null
+                                            cmsMessageIsError = false
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(CinemaRadius.Input),
@@ -582,7 +618,38 @@ fun SettingsScreen(
                                         Text("https://cms-a.example.com\nhttps://cms-b.example.com")
                                     },
                                     minLines = 3,
-                                    maxLines = 6
+                                    maxLines = 6,
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                val pasted = readClipboardText(context)
+                                                if (pasted.isEmpty()) {
+                                                    cmsSaveMessage = "剪贴板为空"
+                                                    cmsMessageIsError = true
+                                                } else {
+                                                    val existing = cmsDomainsInput
+                                                        .lines()
+                                                        .map { it.trim() }
+                                                        .filter { it.isNotEmpty() }
+                                                    val newLines = pasted
+                                                        .lines()
+                                                        .map { it.trim() }
+                                                        .filter { it.isNotEmpty() }
+                                                    val merged = (existing + newLines)
+                                                        .distinctBy { it.lowercase() }
+                                                    cmsDomainsInput = merged.joinToString("\n")
+                                                    cmsSaveMessage = null
+                                                    cmsMessageIsError = false
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ContentPaste,
+                                                contentDescription = "粘贴",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 )
 
                                 Spacer(modifier = Modifier.height(16.dp))
@@ -648,6 +715,8 @@ fun SettingsScreen(
                                                     importIsError = false
                                                     cmsSaveMessage =
                                                         "采集站配置已保存（共 ${merged.size} 个站点）"
+                                                    cmsMessageIsError = false
+                                                    tvBoxUrl = ""
                                                 }
                                             } catch (e: Exception) {
                                                 importMessage =
@@ -697,6 +766,7 @@ fun SettingsScreen(
                                         } else {
                                             "采集站配置已保存（共 ${saved.size} 个站点）"
                                         }
+                                        cmsMessageIsError = false
                                     },
                                     enabled = cmsDirty,
                                     shape = RoundedCornerShape(CinemaRadius.Item),
@@ -709,7 +779,11 @@ fun SettingsScreen(
                                     Text(
                                         text = message,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (cmsMessageIsError) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
                                     )
                                 }
                             }
