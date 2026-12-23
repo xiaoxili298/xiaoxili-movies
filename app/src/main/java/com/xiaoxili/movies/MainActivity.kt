@@ -202,7 +202,6 @@ private fun AppRoot(
                     },
                     onSaved = {
                         viewModel.refreshHome()
-                        screen = AppScreen.HOME
                     },
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange
