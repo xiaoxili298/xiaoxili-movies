@@ -1,8 +1,14 @@
 package com.xiaoxili.movies.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +41,7 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
@@ -69,6 +76,7 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -245,7 +253,7 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                    .padding(start = CinemaSpacing.ScreenH, end = CinemaSpacing.ScreenH, top = 10.dp)
             ) {
                 TopSearchRow(
                     query = activeQuery,
@@ -439,6 +447,7 @@ private fun TopSearchRow(
     onQueryChange: (String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val extraColors = LocalCinemaColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -454,9 +463,9 @@ private fun TopSearchRow(
         Surface(
             onClick = onOpenSettings,
             modifier = Modifier.size(48.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(CinemaRadius.Item),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(1.dp, extraColors.cardBorder)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -475,11 +484,12 @@ private fun SearchField(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val extraColors = LocalCinemaColors.current
     Surface(
         modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(CinemaRadius.Input),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, extraColors.cardBorder)
     ) {
         Row(
             modifier = Modifier
@@ -535,6 +545,7 @@ private fun PrimaryNav(
     section: HomeSection,
     onSelect: (HomeSection) -> Unit
 ) {
+    val extraColors = LocalCinemaColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -544,7 +555,7 @@ private fun PrimaryNav(
             Surface(
                 onClick = { onSelect(item) },
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(CinemaRadius.Item),
                 color = if (selected) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -560,7 +571,7 @@ private fun PrimaryNav(
                     if (selected) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        extraColors.cardBorder
                     }
                 )
             ) {
@@ -617,9 +628,13 @@ private fun MediaGridSection(
         columns = GridCells.Fixed(2),
         state = gridState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(
+            start = CinemaSpacing.ScreenH,
+            end = CinemaSpacing.ScreenH,
+            bottom = 28.dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(CinemaSpacing.GridH),
+        verticalArrangement = Arrangement.spacedBy(CinemaSpacing.GridV)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -707,13 +722,14 @@ private fun SecondaryTabs(
     isTv: Boolean,
     onTabSelect: (HomeTab) -> Unit
 ) {
+    val extraColors = LocalCinemaColors.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HomeTab.entries.forEach { item ->
             val selected = tab == item
             val label = if (isTv && item == HomeTab.NOW_PLAYING) "热播" else item.label
             Surface(
                 onClick = { onTabSelect(item) },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(CinemaRadius.Pill),
                 color = if (selected) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
@@ -729,7 +745,7 @@ private fun SecondaryTabs(
                     if (selected) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        extraColors.cardBorder
                     }
                 )
             ) {
@@ -759,15 +775,16 @@ private fun FilterRow(
     summary: String,
     onResetFilter: () -> Unit
 ) {
+    val extraColors = LocalCinemaColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             onClick = onToggleFilter,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(CinemaRadius.Pill),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(1.dp, extraColors.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -917,7 +934,7 @@ private fun SelectableChip(
         label = {
             Text(text = label, style = MaterialTheme.typography.labelSmall)
         },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(CinemaRadius.Chip),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -958,7 +975,7 @@ private fun PosterCard(card: PosterCardData) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(CinemaRadius.Poster))
                 .background(extraColors.posterPlaceholder)
         ) {
             AsyncImage(
@@ -971,6 +988,16 @@ private fun PosterCard(card: PosterCardData) {
                 modifier = Modifier.fillMaxSize(),
                 placeholder = ColorPainter(extraColors.posterPlaceholder),
                 error = ColorPainter(extraColors.posterPlaceholder)
+            )
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(
+                        1.dp,
+                        extraColors.cardBorder,
+                        RoundedCornerShape(CinemaRadius.Poster)
+                    )
             )
 
             if (card.onRemoveFavorite != null) {
@@ -1041,6 +1068,16 @@ private fun PosterCard(card: PosterCardData) {
 
 @Composable
 private fun HomeSkeletonGrid() {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeletonAlpha"
+    )
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1051,7 +1088,7 @@ private fun HomeSkeletonGrid() {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 repeat(2) {
-                    SkeletonCard(modifier = Modifier.weight(1f))
+                    SkeletonCard(alpha = alpha, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1059,14 +1096,14 @@ private fun HomeSkeletonGrid() {
 }
 
 @Composable
-private fun SkeletonCard(modifier: Modifier = Modifier) {
-    val placeholder = MaterialTheme.colorScheme.surfaceContainer
+private fun SkeletonCard(alpha: Float, modifier: Modifier = Modifier) {
+    val placeholder = LocalCinemaColors.current.skeleton.copy(alpha = alpha)
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(CinemaRadius.Poster))
                 .background(placeholder)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -1097,7 +1134,7 @@ private fun ErrorBlock(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 16.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(CinemaRadius.Card),
         color = MaterialTheme.colorScheme.errorContainer
     ) {
         Column(
@@ -1133,7 +1170,7 @@ private fun InlineErrorBanner(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(CinemaRadius.Item),
         color = MaterialTheme.colorScheme.errorContainer
     ) {
         Row(
@@ -1163,13 +1200,21 @@ private fun EmptyBlock(message: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 56.dp),
+            .padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Icon(
+            imageVector = Icons.Outlined.Movie,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -1235,7 +1280,7 @@ private fun FavoritesContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = CinemaSpacing.ScreenH, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1275,9 +1320,13 @@ private fun FavoritesContent(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(
+                    start = CinemaSpacing.ScreenH,
+                    end = CinemaSpacing.ScreenH,
+                    bottom = 28.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(CinemaSpacing.GridH),
+                verticalArrangement = Arrangement.spacedBy(CinemaSpacing.GridV)
             ) {
                 gridItems(cards, key = { it.key }) { card ->
                     PosterCard(card = card)
@@ -1292,6 +1341,7 @@ private fun FavoritesEmpty(
     message: String,
     onGoMovies: () -> Unit
 ) {
+    val extraColors = LocalCinemaColors.current
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -1300,9 +1350,9 @@ private fun FavoritesEmpty(
             modifier = Modifier
                 .padding(24.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(CinemaRadius.Card),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(1.dp, extraColors.cardBorder)
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -1312,7 +1362,7 @@ private fun FavoritesEmpty(
                     imageVector = Icons.Rounded.Star,
                     contentDescription = null,
                     modifier = Modifier.size(32.dp),
-                    tint = LocalCinemaColors.current.rating
+                    tint = extraColors.rating
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -1350,7 +1400,7 @@ private fun HistoryContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = CinemaSpacing.ScreenH, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1377,8 +1427,12 @@ private fun HistoryContent(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(
+                    start = CinemaSpacing.ScreenH,
+                    end = CinemaSpacing.ScreenH,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(CinemaSpacing.ItemGap)
             ) {
                 lazyItems(
                     items = history,
@@ -1407,9 +1461,9 @@ private fun HistoryRow(
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(CinemaRadius.Card),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, extraColors.cardBorder)
     ) {
         Row(
             modifier = Modifier
@@ -1420,7 +1474,7 @@ private fun HistoryRow(
             Box(
                 modifier = Modifier
                     .size(width = 52.dp, height = 78.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(CinemaRadius.Thumb))
                     .background(extraColors.posterPlaceholder)
             ) {
                 if (url != null) {
