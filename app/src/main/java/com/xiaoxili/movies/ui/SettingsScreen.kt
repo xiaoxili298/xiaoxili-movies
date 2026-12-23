@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -70,11 +71,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.Coil
 import com.xiaoxili.movies.data.AppConfig
 import com.xiaoxili.movies.data.CmsApi
 import com.xiaoxili.movies.data.ThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.io.walkTopDown
 
 private const val DISCLAIMER_TEXT = """本软件为开源影视聚合播放器框架，仅提供界面与播放能力，不生产、不存储、不托管、不内置任何影视内容、采集站接口或 TMDB API Key。
 
@@ -87,7 +93,14 @@ private const val DISCLAIMER_TEXT = """本软件为开源影视聚合播放器�
 private const val SECTION_APPEARANCE = "appearance"
 private const val SECTION_TMDB = "tmdb"
 private const val SECTION_CMS = "cms"
+private const val SECTION_STORAGE = "storage"
 private const val SECTION_DISCLAIMER = "disclaimer"
+
+private enum class ClearTarget {
+    CACHE,
+    HISTORY,
+    PROGRESS
+}
 
 @Composable
 private fun SettingsCard(
@@ -229,6 +242,47 @@ private fun ThemeOptionChip(
     }
 }
 
+@Composable
+private fun StorageActionRow(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    actionEnabled: Boolean,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.size(8.dp))
+        TextButton(
+            onClick = onAction,
+            enabled = actionEnabled,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+        ) {
+            Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
 private fun readClipboardText(context: Context): String {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ?: return ""
@@ -237,11 +291,31 @@ private fun readClipboardText(context: Context): String {
     return clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
 }
 
+private suspend fun calculateCacheSize(context: Context): Long = withContext(Dispatchers.IO) {
+    val dir = context.cacheDir
+    if (dir == null || !dir.exists()) return@withContext 0L
+    runCatching {
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    if (kb < 1.0) return "$bytes B"
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(Locale.US, "%.2f GB", gb)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
     onSaved: () -> Unit,
+    onClearHistory: () -> Unit,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
@@ -275,10 +349,28 @@ fun SettingsScreen(
     var disclaimerAccepted by remember { mutableStateOf(config.disclaimerAccepted) }
     var showDisclaimerDialog by remember { mutableStateOf(false) }
 
+    var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+    var isClearingCache by remember { mutableStateOf(false) }
+    var historyCount by remember { mutableStateOf(config.watchHistory.size) }
+    var progressCount by remember { mutableStateOf(config.playbackProgress.size) }
+    var storageFeedback by remember { mutableStateOf<String?>(null) }
+    var pendingClearTarget by remember { mutableStateOf<ClearTarget?>(null) }
+
+    LaunchedEffect(Unit) {
+        cacheSizeBytes = calculateCacheSize(context)
+    }
+
     LaunchedEffect(tmdbSavedFeedback) {
         if (tmdbSavedFeedback) {
             delay(1500)
             tmdbSavedFeedback = false
+        }
+    }
+
+    LaunchedEffect(storageFeedback) {
+        if (storageFeedback != null) {
+            delay(1500)
+            storageFeedback = null
         }
     }
 
@@ -330,11 +422,85 @@ fun SettingsScreen(
         )
     }
 
+    pendingClearTarget?.let { target ->
+        val dialogTitle = when (target) {
+            ClearTarget.CACHE -> "清除图片缓存"
+            ClearTarget.HISTORY -> "清除观看历史"
+            ClearTarget.PROGRESS -> "清除播放进度"
+        }
+        val dialogMessage = when (target) {
+            ClearTarget.CACHE -> "确定清除图片缓存？将删除已缓存的封面与剧照，不影响收藏、历史与配置。"
+            ClearTarget.HISTORY -> "确定清除观看历史？清除后不可恢复。"
+            ClearTarget.PROGRESS -> "确定清除播放进度？清除后不可恢复。"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingClearTarget = null },
+            title = { Text(dialogTitle) },
+            text = {
+                Text(
+                    text = dialogMessage,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingClearTarget = null
+                        when (target) {
+                            ClearTarget.CACHE -> {
+                                if (!isClearingCache) {
+                                    scope.launch {
+                                        isClearingCache = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                val loader = Coil.imageLoader(context)
+                                                loader.memoryCache?.clear()
+                                                loader.diskCache?.clear()
+                                            }
+                                            cacheSizeBytes = calculateCacheSize(context)
+                                            storageFeedback = "已清除图片缓存"
+                                        } catch (e: Exception) {
+                                            storageFeedback = "清除失败"
+                                        } finally {
+                                            isClearingCache = false
+                                        }
+                                    }
+                                }
+                            }
+
+                            ClearTarget.HISTORY -> {
+                                onClearHistory()
+                                historyCount = 0
+                                storageFeedback = "已清除观看历史"
+                            }
+
+                            ClearTarget.PROGRESS -> {
+                                config.clearAllPlaybackProgress()
+                                progressCount = 0
+                                storageFeedback = "已清除播放进度"
+                            }
+                        }
+                    }
+                ) {
+                    Text("清除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearTarget = null }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
     val themeLabel = when (themeMode) {
         ThemeMode.SYSTEM -> "跟随系统"
         ThemeMode.LIGHT -> "浅色"
         ThemeMode.DARK -> "深色"
     }
+
+    val cacheSizeText = cacheSizeBytes?.let { formatBytes(it) } ?: "计算中…"
+    val storageSubtitle = "缓存 $cacheSizeText · 历史 $historyCount · 进度 $progressCount"
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -820,6 +986,68 @@ fun SettingsScreen(
                                         }
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* 分组：存储与数据 */
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SettingsGroupLabel("存储与数据")
+                SettingsCard {
+                    SettingsCollapsibleRow(
+                        icon = Icons.Outlined.Storage,
+                        title = "存储与数据",
+                        subtitle = storageSubtitle,
+                        expanded = expandedSection == SECTION_STORAGE,
+                        onClick = { toggleSection(SECTION_STORAGE) }
+                    )
+                    AnimatedVisibility(
+                        visible = expandedSection == SECTION_STORAGE,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsInnerDivider()
+                            StorageActionRow(
+                                title = "图片缓存",
+                                subtitle = cacheSizeBytes?.let { "已缓存 ${formatBytes(it)}" }
+                                    ?: "正在统计…",
+                                actionLabel = if (isClearingCache) "清除中…" else "清除",
+                                actionEnabled = !isClearingCache,
+                                onAction = { pendingClearTarget = ClearTarget.CACHE }
+                            )
+                            SettingsInnerDivider()
+                            StorageActionRow(
+                                title = "观看历史",
+                                subtitle = "$historyCount 条记录",
+                                actionLabel = "清除",
+                                actionEnabled = historyCount > 0,
+                                onAction = { pendingClearTarget = ClearTarget.HISTORY }
+                            )
+                            SettingsInnerDivider()
+                            StorageActionRow(
+                                title = "播放进度",
+                                subtitle = "$progressCount 条记录",
+                                actionLabel = "清除",
+                                actionEnabled = progressCount > 0,
+                                onAction = { pendingClearTarget = ClearTarget.PROGRESS }
+                            )
+                            storageFeedback?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        bottom = 12.dp
+                                    )
+                                )
                             }
                         }
                     }
