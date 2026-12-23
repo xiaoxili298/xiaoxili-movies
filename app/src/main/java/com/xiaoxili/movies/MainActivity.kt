@@ -203,6 +203,9 @@ private fun AppRoot(
                     onSaved = {
                         viewModel.refreshHome()
                     },
+                    onClearHistory = {
+                        viewModel.clearHistory()
+                    },
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange
                 )
