@@ -670,13 +670,47 @@ fun SettingsScreen(
                                     value = tvBoxUrl,
                                     onValueChange = {
                                         tvBoxUrl = it
-                                        if (importMessage != null) importMessage = null
+                                        if (importMessage != null) {
+                                            importMessage = null
+                                            importIsError = false
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(CinemaRadius.Input),
                                     label = { Text("TVBox JSON 地址") },
-                                    placeholder = { Text("https://example.com/tvbox.json") }
+                                    placeholder = { Text("https://example.com/tvbox.json") },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                val pasted = readClipboardText(context)
+                                                if (pasted.isEmpty()) {
+                                                    importMessage = "剪贴板为空"
+                                                    importIsError = true
+                                                } else {
+                                                    val firstLine = pasted
+                                                        .lineSequence()
+                                                        .map { it.trim() }
+                                                        .firstOrNull { it.isNotEmpty() }
+                                                        .orEmpty()
+                                                    if (firstLine.isEmpty()) {
+                                                        importMessage = "剪贴板为空"
+                                                        importIsError = true
+                                                    } else {
+                                                        tvBoxUrl = firstLine
+                                                        importMessage = null
+                                                        importIsError = false
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ContentPaste,
+                                                contentDescription = "粘贴",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Button(
