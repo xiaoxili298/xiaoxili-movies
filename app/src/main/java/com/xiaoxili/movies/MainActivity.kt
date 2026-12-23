@@ -1,21 +1,31 @@
 package com.xiaoxili.movies
 
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import com.xiaoxili.movies.data.AppConfig
+import com.xiaoxili.movies.data.ThemeMode
 import com.xiaoxili.movies.ui.DetailScreen
 import com.xiaoxili.movies.ui.HomeScreen
 import com.xiaoxili.movies.ui.PlayerScreen
@@ -37,18 +47,53 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val activityWindow = window
+
         setContent {
-            XiaoxiliTheme {
-                AppRoot(viewModel = viewModel)
+            val context = LocalContext.current
+            var themeMode by remember {
+                mutableStateOf(AppConfig.get(context).themeMode)
+            }
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            XiaoxiliTheme(darkTheme = darkTheme) {
+                AppRoot(
+                    viewModel = viewModel,
+                    themeMode = themeMode,
+                    darkTheme = darkTheme,
+                    onThemeModeChange = { mode ->
+                        AppConfig.get(context).themeMode = mode
+                        themeMode = mode
+                    },
+                    window = activityWindow
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AppRoot(viewModel: MainViewModel) {
+private fun AppRoot(
+    viewModel: MainViewModel,
+    themeMode: ThemeMode,
+    darkTheme: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    window: Window
+) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var detailFromPlayer by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(screen, darkTheme) {
+        if (screen != AppScreen.PLAYER) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
     val handleDetailBack: () -> Unit = {
         if (detailFromPlayer) {
@@ -76,71 +121,79 @@ private fun AppRoot(viewModel: MainViewModel) {
         }
     }
 
-    when (screen) {
-        AppScreen.HOME -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                HomeScreen(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        when (screen) {
+            AppScreen.HOME -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    HomeScreen(
+                        viewModel = viewModel,
+                        onMovieClick = { movie ->
+                            detailFromPlayer = false
+                            viewModel.openMovie(movie)
+                            screen = AppScreen.DETAIL
+                        },
+                        onTvClick = { tv ->
+                            detailFromPlayer = false
+                            viewModel.openTv(tv)
+                            screen = AppScreen.DETAIL
+                        },
+                        onOpenSettings = {
+                            screen = AppScreen.SETTINGS
+                        }
+                    )
+                }
+            }
+
+            AppScreen.DETAIL -> {
+                DetailScreen(
                     viewModel = viewModel,
-                    onMovieClick = { movie ->
+                    onBack = handleDetailBack,
+                    onPlay = {
+                        viewModel.clearPlayback()
+                        viewModel.requestAutoPlayForCurrentMovie()
                         detailFromPlayer = false
-                        viewModel.openMovie(movie)
-                        screen = AppScreen.DETAIL
-                    },
-                    onTvClick = { tv ->
-                        detailFromPlayer = false
-                        viewModel.openTv(tv)
-                        screen = AppScreen.DETAIL
-                    },
-                    onOpenSettings = {
-                        screen = AppScreen.SETTINGS
+                        screen = AppScreen.PLAYER
                     }
                 )
             }
-        }
 
-        AppScreen.DETAIL -> {
-            DetailScreen(
-                viewModel = viewModel,
-                onBack = handleDetailBack,
-                onPlay = {
-                    viewModel.clearPlayback()
-                    viewModel.requestAutoPlayForCurrentMovie()
-                    detailFromPlayer = false
-                    screen = AppScreen.PLAYER
-                }
-            )
-        }
+            AppScreen.PLAYER -> {
+                PlayerScreen(
+                    viewModel = viewModel,
+                    onBack = {
+                        viewModel.clearPlayback()
+                        detailFromPlayer = false
+                        screen = AppScreen.DETAIL
+                    },
+                    onOpenSimilarDetail = {
+                        detailFromPlayer = true
+                        screen = AppScreen.DETAIL
+                    }
+                )
+            }
 
-        AppScreen.PLAYER -> {
-            PlayerScreen(
-                viewModel = viewModel,
-                onBack = {
-                    viewModel.clearPlayback()
-                    detailFromPlayer = false
-                    screen = AppScreen.DETAIL
-                },
-                onOpenSimilarDetail = {
-                    detailFromPlayer = true
-                    screen = AppScreen.DETAIL
-                }
-            )
-        }
-
-        AppScreen.SETTINGS -> {
-            SettingsScreen(
-                onBack = {
-                    screen = AppScreen.HOME
-                },
-                onSaved = {
-                    viewModel.refreshHome()
-                    screen = AppScreen.HOME
-                }
-            )
+            AppScreen.SETTINGS -> {
+                SettingsScreen(
+                    onBack = {
+                        screen = AppScreen.HOME
+                    },
+                    onSaved = {
+                        viewModel.refreshHome()
+                        screen = AppScreen.HOME
+                    },
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange
+                )
+            }
         }
     }
 }
