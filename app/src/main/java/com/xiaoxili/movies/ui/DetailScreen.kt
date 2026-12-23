@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -62,7 +60,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +88,7 @@ fun DetailScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.detailState.collectAsState()
+    val extraColors = LocalCinemaColors.current
 
     val listState: LazyListState = remember(state.mediaType, state.movieId) {
         LazyListState(
@@ -121,91 +119,115 @@ fun DetailScreen(
         state.detailError == null &&
         !state.unreleased
 
-    LazyColumn(
-        state = listState,
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(CinemaSpacing.SectionGap)
     ) {
-        item(key = "hero") {
-            DetailHero(
-                state = state,
-                onBack = onBack,
-                isFavorite = state.isFavorite,
-                onToggleFavorite = viewModel::toggleCurrentFavorite
-            )
-        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(CinemaSpacing.SectionGap)
+        ) {
+            item(key = "hero") {
+                DetailHero(state = state)
+            }
 
-        if (hasDetail && !state.unreleased) {
-            item(key = "meta") {
-                PaddedSection {
-                    DetailMeta(
-                        state = state,
-                        onPlay = onPlay
-                    )
+            if (hasDetail && !state.unreleased) {
+                item(key = "meta") {
+                    PaddedSection {
+                        DetailMeta(
+                            state = state,
+                            onPlay = onPlay
+                        )
+                    }
+                }
+            }
+
+            if (state.isLoadingDetail) {
+                item(key = "detail-loading") {
+                    PaddedSection {
+                        LoadingCard("正在获取详情…")
+                    }
+                }
+            }
+
+            val detailError = state.detailError
+            if (detailError != null) {
+                item(key = "detail-error") {
+                    PaddedSection {
+                        ErrorCard(
+                            message = detailError,
+                            actionLabel = "重新加载",
+                            onAction = viewModel::retryDetail
+                        )
+                    }
+                }
+            }
+
+            if (state.unreleased) {
+                item(key = "unreleased") {
+                    PaddedSection {
+                        InfoCard(
+                            title = if (state.mediaType == MediaType.TV) {
+                                "该剧集尚未首播"
+                            } else {
+                                "该影片尚未上映"
+                            },
+                            message = "未上映/未首播内容不提供片源搜索与播放，请等正式上线后再来。",
+                            tone = InfoTone.Warning
+                        )
+                    }
+                }
+            }
+
+            if (detailReady) {
+                item(key = "cast") {
+                    PaddedSection {
+                        CastSection(
+                            state = state,
+                            onRetry = viewModel::retryCredits
+                        )
+                    }
+                }
+
+                item(key = "director") {
+                    PaddedSection {
+                        DirectorSection(
+                            state = state,
+                            onRetry = viewModel::retryCredits
+                        )
+                    }
                 }
             }
         }
 
-        if (state.isLoadingDetail) {
-            item(key = "detail-loading") {
-                PaddedSection {
-                    LoadingCard("正在获取详情…")
-                }
-            }
-        }
+        HeroActionButton(
+            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+            contentDescription = "返回",
+            tint = Color.White,
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, top = 12.dp)
+        )
 
-        val detailError = state.detailError
-        if (detailError != null) {
-            item(key = "detail-error") {
-                PaddedSection {
-                    ErrorCard(
-                        message = detailError,
-                        actionLabel = "重新加载",
-                        onAction = viewModel::retryDetail
-                    )
-                }
-            }
-        }
-
-        if (state.unreleased) {
-            item(key = "unreleased") {
-                PaddedSection {
-                    InfoCard(
-                        title = if (state.mediaType == MediaType.TV) {
-                            "该剧集尚未首播"
-                        } else {
-                            "该影片尚未上映"
-                        },
-                        message = "未上映/未首播内容不提供片源搜索与播放，请等正式上线后再来。",
-                        tone = InfoTone.Warning
-                    )
-                }
-            }
-        }
-
-        if (detailReady) {
-            item(key = "cast") {
-                PaddedSection {
-                    CastSection(
-                        state = state,
-                        onRetry = viewModel::retryCredits
-                    )
-                }
-            }
-
-            item(key = "director") {
-                PaddedSection {
-                    DirectorSection(
-                        state = state,
-                        onRetry = viewModel::retryCredits
-                    )
-                }
-            }
-        }
+        HeroActionButton(
+            icon = if (state.isFavorite) {
+                Icons.Rounded.Star
+            } else {
+                Icons.Outlined.StarBorder
+            },
+            contentDescription = if (state.isFavorite) "取消收藏" else "收藏",
+            tint = if (state.isFavorite) extraColors.rating else Color.White,
+            onClick = viewModel::toggleCurrentFavorite,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 12.dp, top = 12.dp)
+        )
     }
 }
 
@@ -268,10 +290,7 @@ internal fun RemoteImage(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailHero(
-    state: DetailUiState,
-    onBack: () -> Unit,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit
+    state: DetailUiState
 ) {
     val isTv = state.mediaType == MediaType.TV
     val movie = state.detail
@@ -287,13 +306,6 @@ private fun DetailHero(
     val imagePath = posterPath?.takeIf { it.isNotBlank() } ?: backdropPath
     val usingPoster = !posterPath.isNullOrBlank()
     val background = MaterialTheme.colorScheme.background
-    val extraColors = LocalCinemaColors.current
-
-    val density = LocalDensity.current
-    val statusBarTop = with(density) {
-        WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp()
-    }
-    val actionTopPadding = (if (statusBarTop > 0.dp) statusBarTop else 24.dp) + 4.dp
 
     val tags = buildList {
         state.movieYear?.let { add(it.toString()) }
@@ -381,30 +393,6 @@ private fun DetailHero(
                 }
             }
         }
-
-        HeroActionButton(
-            icon = Icons.AutoMirrored.Outlined.ArrowBack,
-            contentDescription = "返回",
-            tint = Color.White,
-            onClick = onBack,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 12.dp, top = actionTopPadding)
-        )
-
-        HeroActionButton(
-            icon = if (isFavorite) {
-                Icons.Rounded.Star
-            } else {
-                Icons.Outlined.StarBorder
-            },
-            contentDescription = if (isFavorite) "取消收藏" else "收藏",
-            tint = if (isFavorite) extraColors.rating else Color.White,
-            onClick = onToggleFavorite,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 12.dp, top = actionTopPadding)
-        )
     }
 }
 
@@ -418,8 +406,9 @@ private fun HeroActionButton(
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(40.dp)
             .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.34f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -427,7 +416,7 @@ private fun HeroActionButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
