@@ -244,6 +244,10 @@ class AppConfig private constructor(context: Context) {
         playbackProgress = current.filterKeys { it != key }
     }
 
+    fun clearAllPlaybackProgress() {
+        prefs.edit().remove(KEY_PLAYBACK_PROGRESS).apply()
+    }
+
     var playbackSpeed: Float
         get() = prefs.getFloat(KEY_PLAYBACK_SPEED, 1f).coerceIn(0.5f, 3f)
         set(value) {
