@@ -576,7 +576,7 @@ private fun PrimaryNav(
                     Spacer(modifier = Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
-                            .width(24.dp)
+                            .width(28.dp)
                             .height(2.dp)
                             .clip(RoundedCornerShape(1.dp))
                             .background(
@@ -843,68 +843,83 @@ private fun FilterPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "genre-all") {
-                FilterOptionItem(
-                    label = "全部",
-                    selected = filter.genreId == null,
-                    onClick = { onGenreSelect(null) }
-                )
-            }
-            items(genres.size, key = { "genre-${genres[it].second}" }) { index ->
-                val (label, id) = genres[index]
-                FilterOptionItem(
-                    label = label,
-                    selected = filter.genreId == id,
-                    onClick = { onGenreSelect(id) }
-                )
+            FilterOptionItem(
+                label = "全部",
+                selected = filter.genreId == null,
+                onClick = { onGenreSelect(null) }
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(genres.size, key = { "genre-${genres[it].second}" }) { index ->
+                    val (label, id) = genres[index]
+                    FilterOptionItem(
+                        label = label,
+                        selected = filter.genreId == id,
+                        onClick = { onGenreSelect(id) }
+                    )
+                }
             }
         }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "year-all") {
-                FilterOptionItem(
-                    label = "全部",
-                    selected = filter.year == null,
-                    onClick = { onYearSelect(null) }
-                )
-            }
-            items(yearOptions.size, key = { "year-${yearOptions[it]}" }) { index ->
-                val year = yearOptions[index]
-                FilterOptionItem(
-                    label = year.toString(),
-                    selected = filter.year == year,
-                    onClick = { onYearSelect(year) }
-                )
+            FilterOptionItem(
+                label = "全部",
+                selected = filter.year == null,
+                onClick = { onYearSelect(null) }
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(yearOptions.size, key = { "year-${yearOptions[it]}" }) { index ->
+                    val year = yearOptions[index]
+                    FilterOptionItem(
+                        label = year.toString(),
+                        selected = filter.year == year,
+                        onClick = { onYearSelect(year) }
+                    )
+                }
             }
         }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "region-all") {
-                FilterOptionItem(
-                    label = "全部",
-                    selected = filter.region == null,
-                    onClick = { onRegionSelect(null) }
-                )
-            }
-            items(regions.size, key = { "region-${regions[it].second}" }) { index ->
-                val (label, code) = regions[index]
-                FilterOptionItem(
-                    label = label,
-                    selected = filter.region == code,
-                    onClick = { onRegionSelect(code) }
-                )
+            FilterOptionItem(
+                label = "全部",
+                selected = filter.region == null,
+                onClick = { onRegionSelect(null) }
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(regions.size, key = { "region-${regions[it].second}" }) { index ->
+                    val (label, code) = regions[index]
+                    FilterOptionItem(
+                        label = label,
+                        selected = filter.region == code,
+                        onClick = { onRegionSelect(code) }
+                    )
+                }
             }
         }
     }
