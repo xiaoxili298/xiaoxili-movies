@@ -52,6 +52,17 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+/* ---------------------------- 首页电视剧过滤 ---------------------------- */
+
+private val EXCLUDED_TV_GENRES = setOf(
+    10762, // 儿童
+    10763, // 新闻
+    10764, // 真人秀
+    10767  // 脱口秀
+)
+
+private const val MAX_EMPTY_TV_PAGE_ATTEMPTS = 3
+
 /* ---------------------------- 页面状态模型 ---------------------------- */
 
 enum class HomeSection(val label: String) {
@@ -120,6 +131,9 @@ data class TvHomeUiState(
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
+    val tvScrollIndex: Int = 0,
+    val tvScrollOffset: Int = 0,
+    val tvScrollResetVersion: Int = 0,
     val searchQuery: String = "",
     val searchShows: List<TmdbTvSummary> = emptyList(),
     val searchPage: Int = 1,
@@ -427,13 +441,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         GenreOption("纪录", 99),
         GenreOption("剧情", 18),
         GenreOption("家庭", 10751),
-        GenreOption("儿童", 10762),
         GenreOption("悬疑", 9648),
-        GenreOption("新闻", 10763),
-        GenreOption("真人秀", 10764),
         GenreOption("科幻奇幻", 10765),
         GenreOption("肥皂剧", 10766),
-        GenreOption("脱口秀", 10767),
         GenreOption("战争政治", 10768),
         GenreOption("西部", 37)
     )
@@ -761,7 +771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalPages = 1,
             endReached = false,
             error = null
-        )
+        ).withTvScrollReset()
         loadTv(reset = true)
     }
 
@@ -797,6 +807,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshTv() {
+        _tvState.value = _tvState.value.withTvScrollReset()
         loadTv(reset = true)
     }
 
@@ -811,7 +822,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalPages = 1,
             endReached = false,
             error = null
-        )
+        ).withTvScrollReset()
         loadTv(reset = true)
     }
 
@@ -821,7 +832,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         tvJob?.cancel()
         tvJob = viewModelScope.launch {
-            val nextPage = if (reset) 1 else snapshot.page + 1
+            val startPage = if (reset) 1 else snapshot.page + 1
             _tvState.value = _tvState.value.copy(
                 isLoading = reset,
                 isLoadingMore = !reset,
@@ -833,21 +844,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw TmdbException(0, "未配置 TMDB API Key，请在设置中填写")
                 }
 
-                val response = fetchTvPage(snapshot.tab, snapshot.filter, nextPage)
-                val pageItems = response.results
-                    .asSequence()
-                    .filter { it.isHomeEligible() }
-                    .distinctBy { it.id }
-                    .toList()
+                var currentPage = startPage
+                var emptyAttempts = 0
+                var collected = emptyList<TmdbTvSummary>()
+                var lastResponse: TmdbPagedResponse<TmdbTvSummary>? = null
+
+                while (emptyAttempts < MAX_EMPTY_TV_PAGE_ATTEMPTS) {
+                    val response = fetchTvPage(snapshot.tab, snapshot.filter, currentPage)
+                    lastResponse = response
+                    val pageItems = response.results
+                        .asSequence()
+                        .filter { it.isHomeEligible() }
+                        .distinctBy { it.id }
+                        .toList()
+
+                    if (pageItems.isNotEmpty() ||
+                        response.results.isEmpty() ||
+                        response.page >= response.totalPages
+                    ) {
+                        collected = pageItems
+                        break
+                    }
+
+                    emptyAttempts += 1
+                    currentPage += 1
+                }
 
                 val base = if (reset) emptyList() else _tvState.value.shows
-                val merged = (base + pageItems).distinctBy { it.id }
+                val merged = (base + collected).distinctBy { it.id }
+                val finalPage = lastResponse?.page?.coerceAtLeast(startPage) ?: startPage
+                val finalTotal = lastResponse?.totalPages?.coerceAtLeast(1) ?: 1
+                val endReached = lastResponse == null ||
+                    lastResponse.results.isEmpty() ||
+                    finalPage >= finalTotal
 
                 _tvState.value = _tvState.value.copy(
                     shows = merged,
-                    page = response.page.coerceAtLeast(nextPage),
-                    totalPages = response.totalPages.coerceAtLeast(1),
-                    endReached = response.page >= response.totalPages || response.results.isEmpty(),
+                    page = finalPage,
+                    totalPages = finalTotal,
+                    endReached = endReached,
                     isLoading = false,
                     isLoadingMore = false,
                     error = null
@@ -1985,6 +2020,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun saveTvScrollPosition(
+        tab: HomeTab,
+        filter: MovieFilter,
+        resetVersion: Int,
+        index: Int,
+        offset: Int
+    ) {
+        if (index < 0 || offset < 0) return
+        val current = _tvState.value
+        if (current.tab != tab || current.filter != filter) return
+        if (current.tvScrollResetVersion != resetVersion) return
+        if (current.tvScrollIndex == index && current.tvScrollOffset == offset) return
+        _tvState.value = current.copy(
+            tvScrollIndex = index,
+            tvScrollOffset = offset
+        )
+    }
+
     fun saveDetailScrollPosition(
         movieId: Int,
         index: Int,
@@ -2004,6 +2057,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         homeScrollIndex = 0,
         homeScrollOffset = 0,
         homeScrollResetVersion = homeScrollResetVersion + 1
+    )
+
+    private fun TvHomeUiState.withTvScrollReset(): TvHomeUiState = copy(
+        tvScrollIndex = 0,
+        tvScrollOffset = 0,
+        tvScrollResetVersion = tvScrollResetVersion + 1
     )
 
     /* ------------------------------ 工具 ------------------------------ */
@@ -2033,7 +2092,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isReleased &&
             !adult &&
             voteCount >= 5 &&
-            voteAverage >= 5.5
+            voteAverage >= 5.5 &&
+            genreIds.none { it in EXCLUDED_TV_GENRES }
 
     private fun TmdbMovieDetail.isReleasedNow(): Boolean {
         val raw = releaseDate.trim()
