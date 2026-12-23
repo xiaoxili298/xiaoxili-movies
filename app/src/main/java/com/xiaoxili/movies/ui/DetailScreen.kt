@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -290,8 +290,10 @@ private fun DetailHero(
     val extraColors = LocalCinemaColors.current
 
     val density = LocalDensity.current
-    val cutoutTop = with(density) { WindowInsets.displayCutout.getTop(this).toDp() }
-    val actionTopPadding = cutoutTop + 10.dp
+    val statusBarTop = with(density) {
+        WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp()
+    }
+    val actionTopPadding = (if (statusBarTop > 0.dp) statusBarTop else 24.dp) + 4.dp
 
     val tags = buildList {
         state.movieYear?.let { add(it.toString()) }
@@ -416,9 +418,8 @@ private fun HeroActionButton(
 ) {
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(44.dp)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.32f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -426,7 +427,7 @@ private fun HeroActionButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(22.dp)
         )
     }
 }
