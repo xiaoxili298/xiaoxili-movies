@@ -1,6 +1,8 @@
 package com.xiaoxili.movies.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,7 +125,7 @@ fun DetailScreen(
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(CinemaSpacing.SectionGap)
     ) {
         item(key = "hero") {
             DetailHero(
@@ -211,7 +213,7 @@ internal fun PaddedSection(content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = CinemaSpacing.ScreenH)
     ) {
         content()
     }
@@ -380,6 +382,7 @@ private fun DetailHero(
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.35f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -397,6 +400,7 @@ private fun DetailHero(
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.35f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
         ) {
             Icon(
                 imageVector = if (isFavorite) {
@@ -415,7 +419,7 @@ private fun DetailHero(
 private fun HeroTag(text: String) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
@@ -499,7 +503,7 @@ private fun DetailMeta(
 
             Surface(
                 onClick = onPlay,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(CinemaRadius.Pill),
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 2.dp
@@ -913,8 +917,9 @@ internal fun SoftNoticeCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        shape = RoundedCornerShape(CinemaRadius.Card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalCinemaColors.current.cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -959,11 +964,17 @@ internal fun InfoCard(
         InfoTone.Neutral -> MaterialTheme.colorScheme.onSurface
         InfoTone.Warning -> MaterialTheme.colorScheme.onTertiaryContainer
     }
+    val border = if (tone == InfoTone.Neutral) {
+        BorderStroke(1.dp, LocalCinemaColors.current.cardBorder)
+    } else {
+        null
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = container
+        shape = RoundedCornerShape(CinemaRadius.Card),
+        color = container,
+        border = border
     ) {
         Column(
             modifier = Modifier
@@ -990,8 +1001,13 @@ internal fun LoadingCard(text: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(CinemaRadius.Card))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(
+                1.dp,
+                LocalCinemaColors.current.cardBorder,
+                RoundedCornerShape(CinemaRadius.Card)
+            )
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1017,7 +1033,7 @@ internal fun ErrorCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(CinemaRadius.Card),
         color = MaterialTheme.colorScheme.errorContainer
     ) {
         Column(
