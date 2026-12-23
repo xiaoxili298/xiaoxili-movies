@@ -19,43 +19,43 @@ import androidx.compose.ui.unit.sp
 
 /* --------------------------- 品牌基础色 --------------------------- */
 
-val CinemaInk = Color(0xFF12141C)
-val CinemaIndigo = Color(0xFF3D4A8C)
+val CinemaInk = Color(0xFF0E1015)
+val CinemaIndigo = Color(0xFF4B55C6)
 val CinemaViolet = Color(0xFF6C5CE7)
 val CinemaGold = Color(0xFFE8B66B)
-val CinemaGlow = Color(0xFF9C8CFF)
-val CinemaSurfaceDark = Color(0xFF1B1E2A)
-val CinemaSurfaceLight = Color(0xFFF7F6FB)
+val CinemaGlow = Color(0xFF9C9CFF)
+val CinemaSurfaceDark = Color(0xFF14161B)
+val CinemaSurfaceLight = Color(0xFFF7F7FA)
 
 private val LightColors = lightColorScheme(
     primary = CinemaIndigo,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE2E4FF),
-    onPrimaryContainer = Color(0xFF171B4A),
+    primaryContainer = Color(0xFFE7E9FF),
+    onPrimaryContainer = Color(0xFF1A1E52),
     secondary = CinemaViolet,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFEDE9FF),
     onSecondaryContainer = Color(0xFF241B5E),
-    tertiary = Color(0xFF8C6A2F),
+    tertiary = Color(0xFFB07A1E),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFEBC7),
+    tertiaryContainer = Color(0xFFFFF0D2),
     onTertiaryContainer = Color(0xFF2E1F00),
     background = CinemaSurfaceLight,
-    onBackground = Color(0xFF191A20),
+    onBackground = Color(0xFF14151A),
     surface = Color.White,
-    onSurface = Color(0xFF191A20),
+    onSurface = Color(0xFF14151A),
     surfaceVariant = Color(0xFFEDEBF4),
-    onSurfaceVariant = Color(0xFF5C5A68),
+    onSurfaceVariant = Color(0xFF666875),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFFBFAFE),
-    surfaceContainer = Color(0xFFF3F1F9),
-    surfaceContainerHigh = Color(0xFFECEAF4),
-    surfaceContainerHighest = Color(0xFFE4E2EE),
-    outline = Color(0xFFB9B6C6),
-    outlineVariant = Color(0xFFDDDAE7),
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color(0xFFF1F1F6),
+    surfaceContainerHigh = Color(0xFFE9E9F0),
+    surfaceContainerHighest = Color(0xFFE0E0E9),
+    outline = Color(0xFFB8B9C4),
+    outlineVariant = Color(0xFFE6E6ED),
     error = Color(0xFFB3261E),
     onError = Color.White,
-    errorContainer = Color(0xFFF9DEDC),
+    errorContainer = Color(0xFFFDECEA),
     onErrorContainer = Color(0xFF410E0B),
     inverseSurface = CinemaInk,
     inverseOnSurface = Color(0xFFF3F1F9),
@@ -65,7 +65,7 @@ private val LightColors = lightColorScheme(
 
 private val DarkColors = darkColorScheme(
     primary = CinemaGlow,
-    onPrimary = Color(0xFF171B4A),
+    onPrimary = Color(0xFF12143A),
     primaryContainer = Color(0xFF2B3468),
     onPrimaryContainer = Color(0xFFE2E4FF),
     secondary = Color(0xFFC9BFFF),
@@ -77,23 +77,23 @@ private val DarkColors = darkColorScheme(
     tertiaryContainer = Color(0xFF5C4415),
     onTertiaryContainer = Color(0xFFFFEBC7),
     background = CinemaInk,
-    onBackground = Color(0xFFE8E6F0),
+    onBackground = Color(0xFFEDEDF2),
     surface = CinemaSurfaceDark,
-    onSurface = Color(0xFFE8E6F0),
+    onSurface = Color(0xFFEDEDF2),
     surfaceVariant = Color(0xFF2A2D3C),
-    onSurfaceVariant = Color(0xFFB6B3C4),
-    surfaceContainerLowest = Color(0xFF0D0F15),
-    surfaceContainerLow = Color(0xFF161823),
-    surfaceContainer = Color(0xFF1F2230),
-    surfaceContainerHigh = Color(0xFF292C3B),
-    surfaceContainerHighest = Color(0xFF343748),
-    outline = Color(0xFF6F6C80),
-    outlineVariant = Color(0xFF3E4152),
+    onSurfaceVariant = Color(0xFFA9A9B8),
+    surfaceContainerLowest = Color(0xFF0A0B0F),
+    surfaceContainerLow = Color(0xFF171920),
+    surfaceContainer = Color(0xFF1E2029),
+    surfaceContainerHigh = Color(0xFF262833),
+    surfaceContainerHighest = Color(0xFF30323F),
+    outline = Color(0xFF6E6E80),
+    outlineVariant = Color(0xFF2A2C38),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410),
-    errorContainer = Color(0xFF8C1D18),
-    onErrorContainer = Color(0xFFF9DEDC),
-    inverseSurface = Color(0xFFE8E6F0),
+    errorContainer = Color(0xFF3A1D1D),
+    onErrorContainer = Color(0xFFFFDAD6),
+    inverseSurface = Color(0xFFEDEDF2),
     inverseOnSurface = Color(0xFF1B1E2A),
     inversePrimary = CinemaIndigo,
     scrim = Color.Black
@@ -107,28 +107,58 @@ data class CinemaExtraColors(
     val posterPlaceholder: Color,
     val playerScrim: Color,
     val success: Color,
-    val warning: Color
+    val warning: Color,
+    val cardBorder: Color,
+    val cardSurface: Color,
+    val skeleton: Color
 )
 
 private val LightExtraColors = CinemaExtraColors(
-    rating = Color(0xFF8C6A2F),
+    rating = Color(0xFFC9922E),
     ratingBackground = Color(0xFFFFEBC7),
-    posterPlaceholder = Color(0xFFE4E2EE),
+    posterPlaceholder = Color(0xFFECECF2),
     playerScrim = Color(0xCC000000),
     success = Color(0xFF2E7D32),
-    warning = Color(0xFFB26A00)
+    warning = Color(0xFFB26A00),
+    cardBorder = Color(0xFFE9E9F0),
+    cardSurface = Color.White,
+    skeleton = Color(0xFFECECF2)
 )
 
 private val DarkExtraColors = CinemaExtraColors(
     rating = CinemaGold,
     ratingBackground = Color(0xFF3A2F17),
-    posterPlaceholder = Color(0xFF2A2D3C),
+    posterPlaceholder = Color(0xFF22242E),
     playerScrim = Color(0xD9000000),
     success = Color(0xFF81C784),
-    warning = Color(0xFFFFB74D)
+    warning = Color(0xFFFFB74D),
+    cardBorder = Color(0xFF2A2C38),
+    cardSurface = Color(0xFF171920),
+    skeleton = Color(0xFF22242E)
 )
 
 val LocalCinemaColors = staticCompositionLocalOf { LightExtraColors }
+
+/* --------------------------- 圆角 / 间距 token --------------------------- */
+
+object CinemaRadius {
+    val Card = 16.dp
+    val Item = 14.dp
+    val Input = 14.dp
+    val Pill = 18.dp
+    val Chip = 12.dp
+    val Poster = 14.dp
+    val Thumb = 10.dp
+}
+
+object CinemaSpacing {
+    val ScreenH = 16.dp
+    val GridH = 12.dp
+    val GridV = 16.dp
+    val CardPadding = 16.dp
+    val SectionGap = 16.dp
+    val ItemGap = 10.dp
+}
 
 /* --------------------------- 圆角与排版 --------------------------- */
 
@@ -136,8 +166,8 @@ private val CinemaShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 private val CinemaTypography = Typography(
@@ -176,7 +206,7 @@ private val CinemaTypography = Typography(
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
