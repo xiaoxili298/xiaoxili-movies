@@ -66,13 +66,11 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -354,8 +352,8 @@ fun PlayerScreen(
         viewModel.playEpisode(sourceIndex, episodeIndex)
     }
 
-    var expandedSourceSection by rememberSaveable(state.mediaType, state.movieId) {
-        mutableStateOf<String?>(null)
+    var sourcePanelTab by rememberSaveable(state.mediaType, state.movieId) {
+        mutableStateOf("episodes")
     }
 
     val density = LocalDensity.current
@@ -415,7 +413,7 @@ fun PlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = CinemaSpacing.ScreenH, vertical = 10.dp)
+                        .padding(horizontal = CinemaSpacing.ScreenH, vertical = 8.dp)
                 ) {
                     PlayerTitleBar(
                         state = state,
@@ -504,12 +502,12 @@ fun PlayerScreen(
                         }
 
                         else -> {
-                            item(key = "source-accordion") {
+                            item(key = "source-panel") {
                                 PaddedSection {
-                                    PlayerSourceAccordion(
+                                    PlayerSourcePanel(
                                         state = state,
-                                        expandedSection = expandedSourceSection,
-                                        onExpandSection = { expandedSourceSection = it },
+                                        selectedTab = sourcePanelTab,
+                                        onSelectTab = { sourcePanelTab = it },
                                         onSelectSource = viewModel::requestSwitchSource,
                                         onEpisodeClick = { sourceIndex, episodeIndex ->
                                             viewModel.playEpisode(sourceIndex, episodeIndex)
@@ -672,7 +670,7 @@ fun PlayerScreen(
     }
 }
 
-/* ------------------------------ 竖屏片名与片源折叠区 ------------------------------ */
+/* ------------------------------ 竖屏片名与片源面板 ------------------------------ */
 
 @Composable
 private fun PlayerTitleBar(
@@ -716,14 +714,14 @@ private fun PlayerTitleBar(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = state.movieTitle.ifBlank { "未命名影片" },
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -750,13 +748,13 @@ private fun PlayerTitleBar(
                     p.play()
                 }
             },
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.primary
         ) {
             Row(
                 modifier = Modifier
-                    .height(34.dp)
+                    .height(32.dp)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -764,7 +762,7 @@ private fun PlayerTitleBar(
                 Icon(
                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = if (isPlaying) "暂停" else "播放",
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = if (isPlaying) "暂停" else "播放",
@@ -777,10 +775,10 @@ private fun PlayerTitleBar(
 }
 
 @Composable
-private fun PlayerSourceAccordion(
+private fun PlayerSourcePanel(
     state: DetailUiState,
-    expandedSection: String?,
-    onExpandSection: (String?) -> Unit,
+    selectedTab: String,
+    onSelectTab: (String) -> Unit,
     onSelectSource: (Int) -> Unit,
     onEpisodeClick: (Int, Int) -> Unit,
     onSeasonSelect: (Int) -> Unit,
@@ -789,6 +787,10 @@ private fun PlayerSourceAccordion(
 ) {
     val isTv = state.mediaType == MediaType.TV
     val showSeasons = isTv && state.hasMultipleTvSeasons
+    val effectiveTab = if (selectedTab == "seasons" && !showSeasons) "episodes" else selectedTab
+    val selectedRef = state.selectedSourceRef
+    val totalSources = state.allSources.size
+    val safeIndex = state.selectedSourceIndex.coerceIn(0, (totalSources - 1).coerceAtLeast(0))
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -797,109 +799,42 @@ private fun PlayerSourceAccordion(
         border = BorderStroke(1.dp, LocalCinemaColors.current.cardBorder)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            PlayerAccordionRow(
-                icon = Icons.AutoMirrored.Filled.List,
-                title = "选集",
-                summary = episodeSummary(state),
-                expanded = expandedSection == "episodes",
-                onToggle = {
-                    onExpandSection(if (expandedSection == "episodes") null else "episodes")
-                }
-            )
-            AnimatedVisibility(
-                visible = expandedSection == "episodes",
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                ) {
-                    EpisodeGridContent(
-                        state = state,
-                        onEpisodeClick = onEpisodeClick
-                    )
-                }
-            }
-
-            if (showSeasons) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-                PlayerAccordionRow(
-                    icon = Icons.Outlined.Layers,
-                    title = "选季",
-                    summary = seasonSummary(state),
-                    expanded = expandedSection == "seasons",
-                    onToggle = {
-                        onExpandSection(if (expandedSection == "seasons") null else "seasons")
-                    }
-                )
-                AnimatedVisibility(
-                    visible = expandedSection == "seasons",
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                    ) {
-                        SeasonOptionsContent(
-                            state = state,
-                            onSeasonSelect = onSeasonSelect,
-                            onEpisodeModeSelect = onEpisodeModeSelect
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-            PlayerAccordionRow(
-                icon = Icons.Outlined.SwapHoriz,
-                title = "线路",
-                summary = sourceSummary(state),
-                expanded = expandedSection == "sources",
-                onToggle = {
-                    onExpandSection(if (expandedSection == "sources") null else "sources")
-                }
-            )
-            AnimatedVisibility(
-                visible = expandedSection == "sources",
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                ) {
-                    SourceGridContent(
-                        state = state,
-                        onSelectSource = onSelectSource
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Spacer(modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = selectedRef?.source?.name?.takeIf { it.isNotBlank() }
+                            ?: "线路 ${safeIndex + 1}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val sub = if (selectedRef != null) {
+                        buildList {
+                            selectedRef.match.siteHost.takeIf { it.isNotBlank() }?.let { add(it) }
+                            add("${selectedRef.source.episodeCount} 集")
+                            selectedRef.match.vodRemarks.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }.joinToString(" · ")
+                    } else {
+                        "共 $totalSources 条线路"
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Surface(
                     onClick = onRetrySearch,
                     shape = RoundedCornerShape(8.dp),
@@ -915,15 +850,73 @@ private fun PlayerSourceAccordion(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
+                            contentDescription = "刷新片源",
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "刷新片源",
+                            text = "刷新",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PanelTabChip(
+                    label = "选集",
+                    selected = effectiveTab == "episodes",
+                    onClick = { onSelectTab("episodes") },
+                    modifier = Modifier.weight(1f)
+                )
+                if (showSeasons) {
+                    PanelTabChip(
+                        label = "选季",
+                        selected = effectiveTab == "seasons",
+                        onClick = { onSelectTab("seasons") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                PanelTabChip(
+                    label = "线路",
+                    selected = effectiveTab == "sources",
+                    onClick = { onSelectTab("sources") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+            ) {
+                when (effectiveTab) {
+                    "seasons" -> SeasonOptionsContent(
+                        state = state,
+                        onSeasonSelect = onSeasonSelect,
+                        onEpisodeModeSelect = onEpisodeModeSelect
+                    )
+
+                    "sources" -> SourceGridContent(
+                        state = state,
+                        onSelectSource = onSelectSource
+                    )
+
+                    else -> EpisodeGridContent(
+                        state = state,
+                        onEpisodeClick = onEpisodeClick
+                    )
                 }
             }
         }
@@ -931,59 +924,40 @@ private fun PlayerSourceAccordion(
 }
 
 @Composable
-private fun PlayerAccordionRow(
-    icon: ImageVector,
-    title: String,
-    summary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit
+private fun PanelTabChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        onClick = onClick,
+        modifier = modifier.semantics { this.selected = selected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
+                .fillMaxWidth()
+                .height(36.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
             )
-            if (summary.isNotBlank()) {
-                Spacer(modifier = Modifier.height(1.dp))
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-            contentDescription = if (expanded) "收起" else "展开",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 
@@ -1156,56 +1130,43 @@ private fun SourceGridContent(
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(6),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 180.dp),
-            userScrollEnabled = true
-        ) {
-            gridItems(
-                items = cells,
-                key = { cell ->
-                    when (cell) {
-                        is SourceCell.Source -> "src-${cell.index}"
-                        SourceCell.More -> "src-more"
-                    }
-                }
-            ) { cell ->
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(6),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 180.dp),
+        userScrollEnabled = true
+    ) {
+        gridItems(
+            items = cells,
+            key = { cell ->
                 when (cell) {
-                    is SourceCell.Source -> CompactOptionButton(
-                        label = "线路 ${cell.index + 1}",
-                        selected = state.selectedSourceIndex == cell.index,
-                        onClick = { onSelectSource(cell.index) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    SourceCell.More -> CompactOptionButton(
-                        label = if (expanded) {
-                            "收起"
-                        } else {
-                            "更多 ${total - COLLAPSED_SOURCE_COUNT}"
-                        },
-                        selected = false,
-                        onClick = { expanded = !expanded },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    is SourceCell.Source -> "src-${cell.index}"
+                    SourceCell.More -> "src-more"
                 }
             }
-        }
+        ) { cell ->
+            when (cell) {
+                is SourceCell.Source -> CompactOptionButton(
+                    label = "线路 ${cell.index + 1}",
+                    selected = state.selectedSourceIndex == cell.index,
+                    onClick = { onSelectSource(cell.index) },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-        state.selectedSourceRef?.let { ref ->
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "${ref.source.name} · ${ref.match.siteHost} · ${ref.source.episodeCount} 集",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                SourceCell.More -> CompactOptionButton(
+                    label = if (expanded) {
+                        "收起"
+                    } else {
+                        "更多 ${total - COLLAPSED_SOURCE_COUNT}"
+                    },
+                    selected = false,
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -1249,31 +1210,6 @@ private fun CompactOptionButton(
             )
         }
     }
-}
-
-private fun episodeSummary(state: DetailUiState): String {
-    val episodes = state.displayedEpisodes
-    if (episodes.isEmpty()) return "暂无剧集"
-    val pos = episodes.indexOfFirst { it.originalIndex == state.selectedEpisodeIndex }
-    val cur = if (pos >= 0) "第 ${pos + 1} 集" else "未选择"
-    return "$cur · 共 ${episodes.size} 集"
-}
-
-private fun seasonSummary(state: DetailUiState): String {
-    val cur = if (state.selectedSeasonNumber == 0) {
-        "特别篇"
-    } else {
-        "第 ${state.selectedSeasonNumber} 季"
-    }
-    val total = state.tvSeasons.size
-    return if (total > 0) "$cur · 共 $total 季" else cur
-}
-
-private fun sourceSummary(state: DetailUiState): String {
-    val total = state.allSources.size
-    if (total == 0) return "暂无线路"
-    val cur = state.selectedSourceIndex.coerceIn(0, total - 1) + 1
-    return "线路 $cur · 共 $total 条"
 }
 
 /* ------------------------------ 播放器 ------------------------------ */
@@ -1713,7 +1649,6 @@ private fun PlayerPane(
 
         if (controlsVisible && !infoExpanded && !screenLocked) {
             if (isFullscreen) {
-                /* 全屏：中央大播放键 */
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -1732,7 +1667,6 @@ private fun PlayerPane(
                     )
                 }
 
-                /* 全屏顶部：返回 + 标题/季/集 + 信息 */
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1784,7 +1718,6 @@ private fun PlayerPane(
                     }
                 }
 
-                /* 全屏底部：第一行进度，第二行操作 */
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1910,11 +1843,18 @@ private fun PlayerPane(
                     }
                 }
             } else {
-                /* 竖屏：顶部返回 + 标题 + 信息 */
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
                         .clickable(
                             interactionSource = controlInteractionSource,
                             indication = null
@@ -1953,11 +1893,18 @@ private fun PlayerPane(
                     }
                 }
 
-                /* 竖屏底部：进度条 + 上一集/播放/下一集/全屏 */
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.65f)
+                                )
+                            )
+                        )
                         .clickable(
                             interactionSource = controlInteractionSource,
                             indication = null
@@ -2058,31 +2005,40 @@ private fun PlayerPane(
             }
         }
 
-        /* 锁定键固定右侧中间 */
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable {
-                    if (screenLocked) {
-                        screenLocked = false
-                        controlsVisible = true
-                        controlsTick++
-                    } else {
-                        toggleLock()
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (screenLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-                contentDescription = if (screenLocked) "解锁" else "锁定屏幕",
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
+        /* 锁定键固定在右侧中间：未锁定时仅随控制层显示，锁定后常驻 */
+        val showLockButton = screenLocked || (
+            controlsVisible &&
+            !infoExpanded &&
+            !settingsExpanded &&
+            !sourceEpisodeDialogExpanded
+        )
+        if (showLockButton) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .clickable {
+                        if (screenLocked) {
+                            screenLocked = false
+                            controlsVisible = true
+                            controlsTick++
+                        } else {
+                            toggleLock()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (screenLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                    contentDescription = if (screenLocked) "解锁" else "锁定屏幕",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
         if (!screenLocked && infoExpanded) {
@@ -2744,7 +2700,7 @@ private fun SourceSectionHeader(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("片源线路")
+            SectionTitle("片源与选集")
             Spacer(modifier = Modifier.width(8.dp))
             if (state.isSearchingSources) {
                 CircularProgressIndicator(
@@ -2827,6 +2783,7 @@ private fun SourceSelector(
                                 onClick = { onSelect(cell.index) },
                                 modifier = Modifier.weight(1f)
                             )
+
                             SourceCell.More -> SourceLineButton(
                                 label = if (expanded) "收起" else "更多 ${total - COLLAPSED_SOURCE_COUNT}",
                                 isSelected = false,
