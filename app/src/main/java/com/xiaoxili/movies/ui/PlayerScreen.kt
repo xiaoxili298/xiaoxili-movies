@@ -199,6 +199,7 @@ fun PlayerScreen(
 ) {
     val state by viewModel.detailState.collectAsState()
     val session by viewModel.playerSession.collectAsState()
+    val switchHint by viewModel.switchHint.collectAsState()
     var playerFullscreen by rememberSaveable { mutableStateOf(false) }
     val activeSession = session?.takeIf {
         it.request.mediaType == state.mediaType && it.request.movieId == state.movieId
@@ -407,157 +408,167 @@ fun PlayerScreen(
         val playerListState = remember(state.mediaType, state.movieId) { LazyListState() }
 
         if (!playerFullscreen) {
-            LazyColumn(
-                state = playerListState,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = totalPlayerArea)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .navigationBarsPadding()
             ) {
-                item(key = "player-title-bar") {
-                    PaddedSection {
-                        PlayerTitleBar(
-                            state = state,
-                            session = activeSession,
-                            onPlaySelected = viewModel::playSelectedEpisode
-                        )
-                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CinemaSpacing.ScreenH, vertical = 10.dp)
+                ) {
+                    PlayerTitleBar(
+                        state = state,
+                        session = activeSession,
+                        onPlaySelected = viewModel::playSelectedEpisode
+                    )
                 }
-
-                item(key = "source-header") {
-                    PaddedSection {
-                        SourceSectionHeader(
-                            state = state,
-                            onSearch = viewModel::retryCmsSearch
-                        )
-                    }
-                }
-
-                when {
-                    state.isSearchingSources -> {
-                        item(key = "cms-loading") {
-                            PaddedSection {
-                                LoadingCard("正在聚合搜索采集站…")
-                            }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = CinemaSpacing.ScreenH),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                LazyColumn(
+                    state = playerListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "source-header") {
+                        PaddedSection {
+                            SourceSectionHeader(state = state)
                         }
                     }
 
-                    state.cmsError != null -> {
-                        val cmsError = state.cmsError.orEmpty()
-                        val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
-                        item(key = "cms-error") {
-                            PaddedSection {
-                                if (isConfigHint) {
-                                    SoftNoticeCard(
-                                        title = "尚未配置采集站",
-                                        message = cmsError,
-                                        actionLabel = "重新搜索",
-                                        onAction = viewModel::retryCmsSearch
+                    when {
+                        state.isSearchingSources -> {
+                            item(key = "cms-loading") {
+                                PaddedSection {
+                                    LoadingCard("正在聚合搜索采集站…")
+                                }
+                            }
+                        }
+
+                        state.cmsError != null -> {
+                            val cmsError = state.cmsError.orEmpty()
+                            val isConfigHint = cmsError.contains("采集站") && cmsError.contains("未配置")
+                            item(key = "cms-error") {
+                                PaddedSection {
+                                    if (isConfigHint) {
+                                        SoftNoticeCard(
+                                            title = "尚未配置采集站",
+                                            message = cmsError,
+                                            actionLabel = "重新搜索",
+                                            onAction = viewModel::retryCmsSearch
+                                        )
+                                    } else {
+                                        ErrorCard(
+                                            message = cmsError,
+                                            actionLabel = "重新搜索",
+                                            onAction = viewModel::retryCmsSearch
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        state.cmsResult == null -> {
+                            item(key = "cms-idle") {
+                                PaddedSection {
+                                    InfoCard(
+                                        title = "按片名 + 年份搜索片源",
+                                        message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
+                                        tone = InfoTone.Neutral
                                     )
-                                } else {
-                                    ErrorCard(
-                                        message = cmsError,
-                                        actionLabel = "重新搜索",
-                                        onAction = viewModel::retryCmsSearch
+                                }
+                            }
+                        }
+
+                        state.matches.isEmpty() -> {
+                            item(key = "cms-empty") {
+                                PaddedSection {
+                                    InfoCard(
+                                        title = "没有找到可用线路",
+                                        message = buildString {
+                                            append("采集站未匹配到「")
+                                            append(state.movieTitle)
+                                            state.movieYear?.let { append(" ($it)") }
+                                            append("」的片源。可能是年份不一致或站点暂未收录。")
+                                        },
+                                        tone = InfoTone.Neutral
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            item(key = "source-accordion") {
+                                PaddedSection {
+                                    PlayerSourceAccordion(
+                                        state = state,
+                                        expandedSection = expandedSourceSection,
+                                        onExpandSection = { expandedSourceSection = it },
+                                        onSelectSource = viewModel::requestSwitchSource,
+                                        onEpisodeClick = { sourceIndex, episodeIndex ->
+                                            viewModel.playEpisode(sourceIndex, episodeIndex)
+                                        },
+                                        onSeasonSelect = viewModel::selectTvSeason,
+                                        onEpisodeModeSelect = viewModel::selectEpisodeViewMode,
+                                        onRetrySearch = viewModel::retryCmsSearch
                                     )
                                 }
                             }
                         }
                     }
 
-                    state.cmsResult == null -> {
-                        item(key = "cms-idle") {
-                            PaddedSection {
-                                InfoCard(
-                                    title = "按片名 + 年份搜索片源",
-                                    message = "将从已配置的纯苹果CMS采集站中聚合线路与剧集，不会展示站内推荐内容。",
-                                    tone = InfoTone.Neutral
-                                )
-                            }
-                        }
-                    }
-
-                    state.matches.isEmpty() -> {
-                        item(key = "cms-empty") {
-                            PaddedSection {
-                                InfoCard(
-                                    title = "没有找到可用线路",
-                                    message = buildString {
-                                        append("采集站未匹配到「")
-                                        append(state.movieTitle)
-                                        state.movieYear?.let { append(" ($it)") }
-                                        append("」的片源。可能是年份不一致或站点暂未收录。")
-                                    },
-                                    tone = InfoTone.Neutral
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        item(key = "source-accordion") {
-                            PaddedSection {
-                                PlayerSourceAccordion(
+                    item(key = "similar") {
+                        PaddedSection {
+                            if (state.mediaType == MediaType.TV) {
+                                SimilarTvSection(
                                     state = state,
-                                    expandedSection = expandedSourceSection,
-                                    onExpandSection = { expandedSourceSection = it },
-                                    onSelectSource = viewModel::selectSource,
-                                    onEpisodeClick = { sourceIndex, episodeIndex ->
-                                        viewModel.playEpisode(sourceIndex, episodeIndex)
-                                    },
-                                    onSeasonSelect = viewModel::selectTvSeason,
-                                    onEpisodeModeSelect = viewModel::selectEpisodeViewMode
+                                    onTvClick = { tv ->
+                                        val sourceTvId = state.movieId
+                                        if (sourceTvId != null) {
+                                            viewModel.pausePlaybackForNavigation()
+                                            if (playerFullscreen) {
+                                                playerFullscreen = false
+                                            }
+                                            viewModel.openSimilarTv(
+                                                sourceTvId = sourceTvId,
+                                                tv = tv,
+                                                scrollIndex = state.detailScrollIndex,
+                                                scrollOffset = state.detailScrollOffset
+                                            )
+                                            onOpenSimilarDetail()
+                                        }
+                                    }
+                                )
+                            } else {
+                                SimilarSection(
+                                    state = state,
+                                    onRetry = viewModel::retrySimilar,
+                                    onMovieClick = { movie ->
+                                        val sourceMovieId = state.movieId
+                                        if (sourceMovieId != null) {
+                                            viewModel.pausePlaybackForNavigation()
+                                            if (playerFullscreen) {
+                                                playerFullscreen = false
+                                            }
+                                            viewModel.openSimilarMovie(
+                                                sourceMovieId = sourceMovieId,
+                                                movie = movie,
+                                                scrollIndex = state.detailScrollIndex,
+                                                scrollOffset = state.detailScrollOffset
+                                            )
+                                            onOpenSimilarDetail()
+                                        }
+                                    }
                                 )
                             }
-                        }
-                    }
-                }
-
-                item(key = "similar") {
-                    PaddedSection {
-                        if (state.mediaType == MediaType.TV) {
-                            SimilarTvSection(
-                                state = state,
-                                onTvClick = { tv ->
-                                    val sourceTvId = state.movieId
-                                    if (sourceTvId != null) {
-                                        viewModel.pausePlaybackForNavigation()
-                                        if (playerFullscreen) {
-                                            playerFullscreen = false
-                                        }
-                                        viewModel.openSimilarTv(
-                                            sourceTvId = sourceTvId,
-                                            tv = tv,
-                                            scrollIndex = state.detailScrollIndex,
-                                            scrollOffset = state.detailScrollOffset
-                                        )
-                                        onOpenSimilarDetail()
-                                    }
-                                }
-                            )
-                        } else {
-                            SimilarSection(
-                                state = state,
-                                onRetry = viewModel::retrySimilar,
-                                onMovieClick = { movie ->
-                                    val sourceMovieId = state.movieId
-                                    if (sourceMovieId != null) {
-                                        viewModel.pausePlaybackForNavigation()
-                                        if (playerFullscreen) {
-                                            playerFullscreen = false
-                                        }
-                                        viewModel.openSimilarMovie(
-                                            sourceMovieId = sourceMovieId,
-                                            movie = movie,
-                                            scrollIndex = state.detailScrollIndex,
-                                            scrollOffset = state.detailScrollOffset
-                                        )
-                                        onOpenSimilarDetail()
-                                    }
-                                }
-                            )
                         }
                     }
                 }
@@ -639,6 +650,27 @@ fun PlayerScreen(
                 )
             }
         }
+
+        if (switchHint != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (playerFullscreen) maxHeight else totalPlayerArea),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.74f),
+                    contentColor = Color.White
+                ) {
+                    Text(
+                        text = switchHint.orEmpty(),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -670,10 +702,12 @@ private fun PlayerTitleBar(
     }
 
     val episodeName = state.selectedEpisodeName.orEmpty()
-    val sourceName = state.selectedSourceRef
-        ?.let { "${it.source.name} · ${it.match.siteHost}" }
-        .orEmpty()
-    val subtitle = listOf(episodeName, sourceName)
+    val seasonPrefix = if (state.mediaType == MediaType.TV && state.hasMultipleTvSeasons) {
+        if (state.selectedSeasonNumber == 0) "特别篇" else "第${state.selectedSeasonNumber}季"
+    } else {
+        ""
+    }
+    val subtitle = listOf(seasonPrefix, episodeName)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
@@ -684,14 +718,14 @@ private fun PlayerTitleBar(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = state.movieTitle.ifBlank { "未命名影片" },
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -718,14 +752,14 @@ private fun PlayerTitleBar(
                     p.play()
                 }
             },
-            shape = RoundedCornerShape(CinemaRadius.Pill),
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.primary
         ) {
             Row(
                 modifier = Modifier
-                    .height(36.dp)
-                    .padding(horizontal = 14.dp),
+                    .height(34.dp)
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -736,7 +770,7 @@ private fun PlayerTitleBar(
                 )
                 Text(
                     text = if (isPlaying) "暂停" else "播放",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -752,7 +786,8 @@ private fun PlayerSourceAccordion(
     onSelectSource: (Int) -> Unit,
     onEpisodeClick: (Int, Int) -> Unit,
     onSeasonSelect: (Int) -> Unit,
-    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit,
+    onRetrySearch: () -> Unit
 ) {
     val isTv = state.mediaType == MediaType.TV
     val showSeasons = isTv && state.hasMultipleTvSeasons
@@ -852,6 +887,45 @@ private fun PlayerSourceAccordion(
                         state = state,
                         onSelectSource = onSelectSource
                     )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                    onClick = onRetrySearch,
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "刷新片源",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -1704,138 +1778,160 @@ private fun PlayerPane(
                             tint = Color.White
                         )
                     }
-                    IconButton(onClick = {
-                        settingsExpanded = true
-                        controlsTick++
-                    }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "播放设置",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(onClick = toggleLock) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = "锁定屏幕",
-                            tint = Color.White
-                        )
-                    }
                 }
 
-                if (playbackState != Player.STATE_BUFFERING) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
+                        Text(
+                            text = formatTime(displayPositionMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        PlayerProgressBar(
+                            progressFraction = progressFraction,
+                            bufferedFraction = bufferedFraction,
+                            enabled = maxDurationMs > 0L,
+                            isSeeking = seekPositionMs != null,
+                            onSeekPreview = handleSeekPreview,
+                            onSeekCommit = handleSeekCommit,
+                            onSeekCancel = handleSeekCancel,
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .clickable(enabled = hasPrevEpisode, onClick = playPrevEpisode),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .padding(horizontal = 6.dp),
+                            touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT
+                        )
+                        Text(
+                            text = formatTime(maxDurationMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = playPrevEpisode,
+                            enabled = hasPrevEpisode,
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.SkipPrevious,
                                 contentDescription = "上一集",
                                 tint = Color.White.copy(alpha = if (hasPrevEpisode) 1f else 0.3f),
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                                .clickable(onClick = togglePlay),
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = togglePlay,
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) {
-                                    Icons.Filled.Pause
-                                } else {
-                                    Icons.Filled.PlayArrow
-                                },
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "暂停" else "播放",
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .clickable(enabled = hasNextEpisode, onClick = playNextEpisode),
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = playNextEpisode,
+                            enabled = hasNextEpisode,
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.SkipNext,
                                 contentDescription = "下一集",
                                 tint = Color.White.copy(alpha = if (hasNextEpisode) 1f else 0.3f),
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val next = nextSpeed(currentSpeed)
+                                    currentSpeed = next
+                                    viewModel.setPlaybackSpeed(next)
+                                    controlsTick++
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = formatSpeed(currentSpeed),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                sourceEpisodeDialogExpanded = true
+                                controlsTick++
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.List,
+                                contentDescription = "选集与换源",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                settingsExpanded = true
+                                controlsTick++
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "播放设置",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = toggleLock,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "锁定屏幕",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onToggleFullscreen()
+                                controlsTick++
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "全屏",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 2.dp,
-                            bottom = EMBEDDED_PROGRESS_TOUCH_HEIGHT + 2.dp
-                        )
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            onToggleFullscreen()
-                            controlsTick++
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Fullscreen,
-                        contentDescription = "全屏",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = formatTime(displayPositionMs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    PlayerProgressBar(
-                        progressFraction = progressFraction,
-                        bufferedFraction = bufferedFraction,
-                        enabled = maxDurationMs > 0L,
-                        isSeeking = seekPositionMs != null,
-                        onSeekPreview = handleSeekPreview,
-                        onSeekCommit = handleSeekCommit,
-                        onSeekCancel = handleSeekCancel,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp),
-                        touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT
-                    )
-                    Text(
-                        text = formatTime(maxDurationMs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
                 }
             }
         }
@@ -2730,31 +2826,18 @@ private fun InfoRow(label: String, value: String, maxLines: Int = 1) {
 
 @Composable
 private fun SourceSectionHeader(
-    state: DetailUiState,
-    onSearch: () -> Unit
+    state: DetailUiState
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("片源线路")
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             if (state.isSearchingSources) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
-            } else {
-                IconButton(
-                    onClick = onSearch,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "搜索片源",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
