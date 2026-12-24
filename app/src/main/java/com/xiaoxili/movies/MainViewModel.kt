@@ -44,13 +44,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /* ---------------------------- 首页电视剧过滤 ---------------------------- */
 
@@ -377,6 +383,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _rememberProgress = MutableStateFlow(config.rememberProgress)
     val rememberProgress: StateFlow<Boolean> = _rememberProgress.asStateFlow()
 
+    private val _switchHint = MutableStateFlow<String?>(null)
+    val switchHint: StateFlow<String?> = _switchHint.asStateFlow()
+
     private var autoPlayMediaType: MediaType? = null
     private var autoPlayMediaId: Int? = null
 
@@ -393,6 +402,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var creditsJob: Job? = null
     private var similarJob: Job? = null
     private var seasonJob: Job? = null
+    private var switchJob: Job? = null
+    private var switchHintJob: Job? = null
+    private var switchToken: Long = 0L
 
     private val detailBackStack = mutableListOf<DetailUiState>()
 
@@ -408,6 +420,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
         )
+    }
+
+    private val probeClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(false)
+            .build()
     }
 
     val genreOptions: List<GenreOption> = listOf(
@@ -474,6 +497,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         seasonJob?.cancel()
+        switchJob?.cancel()
+        switchHintJob?.cancel()
         progressSaveJob?.cancel()
         progressSaveJob = null
         releaseReusablePlayer()
@@ -1735,6 +1760,120 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playSelectedEpisode()
     }
 
+    /**
+     * 换线路：先提示「正在更换」，对目标线路当前集做 Range 可达性探测；
+     * 探测成功才切到新线路播放，失败则保留当前播放不受影响。
+     */
+    fun requestSwitchSource(index: Int) {
+        val state = _detailState.value
+        val sources = state.allSources
+        if (sources.isEmpty()) return
+        val safeIndex = index.coerceIn(0, sources.lastIndex)
+        val label = "线路 ${safeIndex + 1}"
+        if (safeIndex == state.selectedSourceIndex) {
+            showSwitchHint("当前已是$label", 1500L)
+            return
+        }
+        val targetSource = sources[safeIndex].source
+        if (targetSource.episodes.isEmpty()) {
+            showSwitchHint("$label 暂无剧集", 1800L)
+            return
+        }
+
+        val displayed = state.displayedEpisodes
+        val pos = displayed.indexOfFirst { it.originalIndex == state.selectedEpisodeIndex }
+            .takeIf { it >= 0 } ?: 0
+        val probeEpisode = targetSource.episodes
+            .getOrNull(pos.coerceIn(0, targetSource.episodes.lastIndex))
+            ?: targetSource.episodes.firstOrNull()
+        if (probeEpisode == null) {
+            showSwitchHint("$label 暂无剧集", 1800L)
+            return
+        }
+        val probeUrl = extractEpisodeUrl(probeEpisode.url)
+        if (probeUrl.isBlank() || !probeUrl.startsWith("http", ignoreCase = true)) {
+            showSwitchHint("$label 地址无效", 1800L)
+            return
+        }
+
+        switchJob?.cancel()
+        val token = ++switchToken
+        val mediaType = state.mediaType
+        val movieId = state.movieId
+        switchJob = viewModelScope.launch {
+            showSwitchHint("正在更换 $label…", 10_000L)
+            val reachable = probePlayUrl(probeUrl)
+            if (token != switchToken) return@launch
+            val latest = _detailState.value
+            if (latest.mediaType != mediaType || latest.movieId != movieId) return@launch
+
+            if (reachable) {
+                selectSource(safeIndex)
+                val newDisplayed = _detailState.value.displayedEpisodes
+                val desiredOriginal = newDisplayed.getOrNull(pos)?.originalIndex
+                    ?: newDisplayed.firstOrNull()?.originalIndex
+                if (desiredOriginal != null) {
+                    selectEpisode(desiredOriginal)
+                }
+                playSelectedEpisode()
+                showSwitchHint("已切换至 $label", 1500L)
+            } else {
+                showSwitchHint("$label 暂不可用，继续当前播放", 2200L)
+            }
+        }
+    }
+
+    private fun showSwitchHint(message: String, autoClearMs: Long = 2000L) {
+        switchHintJob?.cancel()
+        _switchHint.value = message
+        if (autoClearMs > 0L) {
+            val expected = message
+            switchHintJob = viewModelScope.launch {
+                delay(autoClearMs)
+                if (_switchHint.value == expected) {
+                    _switchHint.value = null
+                }
+            }
+        }
+    }
+
+    private suspend fun probePlayUrl(url: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val request = runCatching {
+                Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-1")
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
+                    )
+                    .get()
+                    .build()
+            }.getOrNull()
+
+            if (request == null) {
+                if (continuation.isActive) continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+
+            val call = probeClient.newCall(request)
+            continuation.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        if (continuation.isActive) {
+                            continuation.resume(resp.isSuccessful || resp.code == 206)
+                        }
+                    }
+                }
+            })
+        }
+
     fun requestAutoPlayForCurrentMovie() {
         recordCurrentDetailHistory()
         val state = _detailState.value
@@ -1806,6 +1945,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPlayback() {
+        switchJob?.cancel()
+        switchJob = null
+        switchHintJob?.cancel()
+        switchHintJob = null
+        switchToken += 1L
+        _switchHint.value = null
         releaseReusablePlayer()
         _playback.value = null
         autoPlayMediaType = null
