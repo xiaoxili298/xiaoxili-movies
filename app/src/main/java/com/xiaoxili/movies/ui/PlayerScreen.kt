@@ -106,6 +106,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1603,6 +1604,27 @@ private fun PlayerPane(
         }
     }
 
+    val seasonPrefix = if (
+        detailState.mediaType == MediaType.TV &&
+        detailState.hasMultipleTvSeasons
+    ) {
+        if (detailState.selectedSeasonNumber == 0) {
+            "特别篇"
+        } else {
+            "第${detailState.selectedSeasonNumber}季"
+        }
+    } else {
+        ""
+    }
+    val episodeName = detailState.selectedEpisodeName
+        .orEmpty()
+        .ifBlank { request.episodeName }
+    val fullTitle = listOf(
+        request.movieTitle,
+        seasonPrefix,
+        episodeName
+    ).filter { it.isNotBlank() }.joinToString(" ")
+
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
     val controlInteractionSource = remember { MutableInteractionSource() }
     DisposableEffect(Unit) {
@@ -1689,213 +1711,354 @@ private fun PlayerPane(
             )
         }
 
-        /* 统一控制层：竖屏与全屏共用一套布局 */
         if (controlsVisible && !infoExpanded && !screenLocked) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)
-                    .clickable(
-                        interactionSource = controlInteractionSource,
-                        indication = null
-                    ) { controlsTick++ }
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = {
-                    if (isFullscreen) {
-                        onToggleFullscreen()
-                    } else {
-                        onExitPlayback()
-                    }
-                    controlsTick++
-                }) {
+            if (isFullscreen) {
+                /* 全屏：中央大播放键 */
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        .clickable(onClick = togglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
-                        tint = Color.White
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "暂停" else "播放",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
-                Text(
-                    text = request.movieTitle,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = {
-                    infoExpanded = true
-                    controlsTick++
-                }) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = "播放信息",
-                        tint = Color.White
-                    )
-                }
-            }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
-                    .clickable(
-                        interactionSource = controlInteractionSource,
-                        indication = null
-                    ) { controlsTick++ }
-            ) {
+                /* 全屏顶部：返回 + 标题/季/集 + 信息 */
                 Row(
                     modifier = Modifier
+                        .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = formatTime(displayPositionMs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    PlayerProgressBar(
-                        progressFraction = progressFraction,
-                        bufferedFraction = bufferedFraction,
-                        enabled = maxDurationMs > 0L,
-                        isSeeking = seekPositionMs != null,
-                        onSeekPreview = handleSeekPreview,
-                        onSeekCommit = handleSeekCommit,
-                        onSeekCancel = handleSeekCancel,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp),
-                        touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT,
-                        centerLine = true
-                    )
-                    Text(
-                        text = formatTime(maxDurationMs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = playPrevEpisode,
-                        enabled = hasPrevEpisode,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipPrevious,
-                            contentDescription = "上一集",
-                            tint = Color.White.copy(alpha = if (hasPrevEpisode) 1f else 0.3f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = togglePlay,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = playNextEpisode,
-                        enabled = hasNextEpisode,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipNext,
-                            contentDescription = "下一集",
-                            tint = Color.White.copy(alpha = if (hasNextEpisode) 1f else 0.3f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    if (isFullscreen) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    val next = nextSpeed(currentSpeed)
-                                    currentSpeed = next
-                                    viewModel.setPlaybackSpeed(next)
-                                    controlsTick++
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = formatSpeed(currentSpeed),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.72f),
+                                    Color.Transparent
+                                )
                             )
-                        }
+                        )
+                        .statusBarsPadding()
+                        .clickable(
+                            interactionSource = controlInteractionSource,
+                            indication = null
+                        ) { controlsTick++ }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        onToggleFullscreen()
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "退出全屏",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = fullTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        infoExpanded = true
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "播放信息",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                /* 全屏底部：第一行进度，第二行操作 */
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.78f)
+                                )
+                            )
+                        )
+                        .navigationBarsPadding()
+                        .clickable(
+                            interactionSource = controlInteractionSource,
+                            indication = null
+                        ) { controlsTick++ }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         IconButton(
-                            onClick = {
-                                sourceEpisodeDialogExpanded = true
-                                controlsTick++
-                            },
+                            onClick = togglePlay,
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.List,
-                                contentDescription = "选集与换源",
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "暂停" else "播放",
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                         IconButton(
+                            onClick = playNextEpisode,
+                            enabled = hasNextEpisode,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = "下一集",
+                                tint = Color.White.copy(alpha = if (hasNextEpisode) 1f else 0.3f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Text(
+                            text = formatTime(displayPositionMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        PlayerProgressBar(
+                            progressFraction = progressFraction,
+                            bufferedFraction = bufferedFraction,
+                            enabled = maxDurationMs > 0L,
+                            isSeeking = seekPositionMs != null,
+                            onSeekPreview = handleSeekPreview,
+                            onSeekCommit = handleSeekCommit,
+                            onSeekCancel = handleSeekCancel,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 10.dp),
+                            touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT,
+                            centerLine = true
+                        )
+                        Text(
+                            text = formatTime(maxDurationMs),
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        PlayerTextAction(
+                            label = "倍速",
+                            onClick = {
+                                val next = nextSpeed(currentSpeed)
+                                currentSpeed = next
+                                viewModel.setPlaybackSpeed(next)
+                                controlsTick++
+                            }
+                        )
+                        PlayerTextAction(
+                            label = "画面",
                             onClick = {
                                 settingsExpanded = true
                                 controlsTick++
+                            }
+                        )
+                        PlayerTextAction(
+                            label = "线路",
+                            onClick = {
+                                sourceEpisodeDialogExpanded = true
+                                controlsTick++
+                            }
+                        )
+                        PlayerTextAction(
+                            label = "选集",
+                            onClick = {
+                                sourceEpisodeDialogExpanded = true
+                                controlsTick++
+                            }
+                        )
+                        IconButton(
+                            onClick = {
+                                onToggleFullscreen()
+                                controlsTick++
                             },
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "播放设置",
+                                imageVector = Icons.Filled.FullscreenExit,
+                                contentDescription = "退出全屏",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                /* 竖屏：顶部返回 + 标题 + 信息 */
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = controlInteractionSource,
+                            indication = null
+                        ) { controlsTick++ }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        onExitPlayback()
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = request.movieTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        infoExpanded = true
+                        controlsTick++
+                    }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "播放信息",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                /* 竖屏底部：进度条 + 上一集/播放/下一集/全屏 */
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = controlInteractionSource,
+                            indication = null
+                        ) { controlsTick++ }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatTime(displayPositionMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        PlayerProgressBar(
+                            progressFraction = progressFraction,
+                            bufferedFraction = bufferedFraction,
+                            enabled = maxDurationMs > 0L,
+                            isSeeking = seekPositionMs != null,
+                            onSeekPreview = handleSeekPreview,
+                            onSeekCommit = handleSeekCommit,
+                            onSeekCancel = handleSeekCancel,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp),
+                            touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT,
+                            centerLine = true
+                        )
+                        Text(
+                            text = formatTime(maxDurationMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = playPrevEpisode,
+                            enabled = hasPrevEpisode,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipPrevious,
+                                contentDescription = "上一集",
+                                tint = Color.White.copy(alpha = if (hasPrevEpisode) 1f else 0.3f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = togglePlay,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "暂停" else "播放",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = playNextEpisode,
+                            enabled = hasNextEpisode,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = "下一集",
+                                tint = Color.White.copy(alpha = if (hasNextEpisode) 1f else 0.3f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        IconButton(
+                            onClick = {
+                                onToggleFullscreen()
+                                controlsTick++
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "全屏",
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            onToggleFullscreen()
-                            controlsTick++
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreen) {
-                                Icons.Filled.FullscreenExit
-                            } else {
-                                Icons.Filled.Fullscreen
-                            },
-                            contentDescription = if (isFullscreen) "退出全屏" else "全屏",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }
         }
 
-        /* 锁定键常驻右侧中间：未锁定时点击进入锁定，锁定时点击解锁 */
+        /* 锁定键固定右侧中间 */
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -2040,6 +2203,29 @@ private fun PlayerPane(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerTextAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 
