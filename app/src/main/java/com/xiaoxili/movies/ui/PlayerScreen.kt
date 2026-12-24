@@ -7,6 +7,11 @@ import android.content.pm.ActivityInfo
 import android.view.LayoutInflater
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -42,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -60,12 +65,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,6 +110,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -147,7 +157,6 @@ private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
 private const val COLLAPSED_SOURCE_COUNT = 5
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 28.dp
-private val PLAYER_TRANSITION_HEIGHT = 20.dp
 private val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
 private val OverlayPanelColor = Color(0xE614161B)
@@ -346,6 +355,10 @@ fun PlayerScreen(
         viewModel.playEpisode(sourceIndex, episodeIndex)
     }
 
+    var expandedSourceSection by rememberSaveable(state.mediaType, state.movieId) {
+        mutableStateOf<String?>(null)
+    }
+
     val density = LocalDensity.current
     val liveStatusBarInset = with(density) {
         WindowInsets.statusBars.getTop(this).toDp()
@@ -390,15 +403,7 @@ fun PlayerScreen(
         }
 
         val videoRegionHeight = playerStatusBarInset + embeddedVideoHeight
-        val totalPlayerArea = videoRegionHeight + PLAYER_TRANSITION_HEIGHT
-        val pageBackground = MaterialTheme.colorScheme.background
-        val transitionBrush = remember(pageBackground) {
-            Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.55f),
-                0.65f to pageBackground.copy(alpha = 0.88f),
-                1f to pageBackground
-            )
-        }
+        val totalPlayerArea = videoRegionHeight
         val playerListState = remember(state.mediaType, state.movieId) { LazyListState() }
 
         if (!playerFullscreen) {
@@ -411,6 +416,16 @@ fun PlayerScreen(
                 contentPadding = PaddingValues(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                item(key = "player-title-bar") {
+                    PaddedSection {
+                        PlayerTitleBar(
+                            state = state,
+                            session = activeSession,
+                            onPlaySelected = viewModel::playSelectedEpisode
+                        )
+                    }
+                }
+
                 item(key = "source-header") {
                     PaddedSection {
                         SourceSectionHeader(
@@ -482,11 +497,13 @@ fun PlayerScreen(
                     }
 
                     else -> {
-                        item(key = "source-card") {
+                        item(key = "source-accordion") {
                             PaddedSection {
-                                SourceCard(
+                                PlayerSourceAccordion(
                                     state = state,
-                                    onSelect = viewModel::selectSource,
+                                    expandedSection = expandedSourceSection,
+                                    onExpandSection = { expandedSourceSection = it },
+                                    onSelectSource = viewModel::selectSource,
                                     onEpisodeClick = { sourceIndex, episodeIndex ->
                                         viewModel.playEpisode(sourceIndex, episodeIndex)
                                     },
@@ -545,15 +562,6 @@ fun PlayerScreen(
                     }
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(y = videoRegionHeight)
-                    .fillMaxWidth()
-                    .height(PLAYER_TRANSITION_HEIGHT)
-                    .background(transitionBrush)
-            )
 
             if (activeSession == null) {
                 Box(
@@ -632,6 +640,568 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+/* ------------------------------ 竖屏片名与片源折叠区 ------------------------------ */
+
+@Composable
+private fun PlayerTitleBar(
+    state: DetailUiState,
+    session: PlayerSession?,
+    onPlaySelected: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val player = session?.player
+    var isPlaying by remember(player) { mutableStateOf(player?.isPlaying == true) }
+    DisposableEffect(player) {
+        val p = player
+        if (p == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                }
+            }
+            p.addListener(listener)
+            isPlaying = p.isPlaying
+            onDispose { p.removeListener(listener) }
+        }
+    }
+
+    val episodeName = state.selectedEpisodeName.orEmpty()
+    val sourceName = state.selectedSourceRef
+        ?.let { "${it.source.name} · ${it.match.siteHost}" }
+        .orEmpty()
+    val subtitle = listOf(episodeName, sourceName)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = state.movieTitle.ifBlank { "未命名影片" },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Surface(
+            onClick = {
+                val p = player
+                if (p == null) {
+                    onPlaySelected()
+                } else if (p.isPlaying) {
+                    p.pause()
+                } else {
+                    if (p.playbackState == Player.STATE_ENDED) {
+                        p.seekTo(0L)
+                    }
+                    p.play()
+                }
+            },
+            shape = RoundedCornerShape(CinemaRadius.Pill),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "暂停" else "播放",
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isPlaying) "暂停" else "播放",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSourceAccordion(
+    state: DetailUiState,
+    expandedSection: String?,
+    onExpandSection: (String?) -> Unit,
+    onSelectSource: (Int) -> Unit,
+    onEpisodeClick: (Int, Int) -> Unit,
+    onSeasonSelect: (Int) -> Unit,
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
+) {
+    val isTv = state.mediaType == MediaType.TV
+    val showSeasons = isTv && state.hasMultipleTvSeasons
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(CinemaRadius.Card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalCinemaColors.current.cardBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            PlayerAccordionRow(
+                icon = Icons.AutoMirrored.Filled.List,
+                title = "选集",
+                summary = episodeSummary(state),
+                expanded = expandedSection == "episodes",
+                onToggle = {
+                    onExpandSection(if (expandedSection == "episodes") null else "episodes")
+                }
+            )
+            AnimatedVisibility(
+                visible = expandedSection == "episodes",
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                ) {
+                    EpisodeGridContent(
+                        state = state,
+                        onEpisodeClick = onEpisodeClick
+                    )
+                }
+            }
+
+            if (showSeasons) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                PlayerAccordionRow(
+                    icon = Icons.Outlined.Layers,
+                    title = "选季",
+                    summary = seasonSummary(state),
+                    expanded = expandedSection == "seasons",
+                    onToggle = {
+                        onExpandSection(if (expandedSection == "seasons") null else "seasons")
+                    }
+                )
+                AnimatedVisibility(
+                    visible = expandedSection == "seasons",
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                    ) {
+                        SeasonOptionsContent(
+                            state = state,
+                            onSeasonSelect = onSeasonSelect,
+                            onEpisodeModeSelect = onEpisodeModeSelect
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            PlayerAccordionRow(
+                icon = Icons.Outlined.SwapHoriz,
+                title = "线路",
+                summary = sourceSummary(state),
+                expanded = expandedSection == "sources",
+                onToggle = {
+                    onExpandSection(if (expandedSection == "sources") null else "sources")
+                }
+            )
+            AnimatedVisibility(
+                visible = expandedSection == "sources",
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                ) {
+                    SourceGridContent(
+                        state = state,
+                        onSelectSource = onSelectSource
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerAccordionRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (summary.isNotBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+            contentDescription = if (expanded) "收起" else "展开",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun EpisodeGridContent(
+    state: DetailUiState,
+    onEpisodeClick: (Int, Int) -> Unit
+) {
+    val displayedEpisodes = state.displayedEpisodes
+    val resolution = state.seasonResolution
+    val isTv = state.mediaType == MediaType.TV
+    val selectedSourceIndex = state.selectedSourceIndex
+
+    if (displayedEpisodes.isEmpty()) {
+        Text(
+            text = if (isTv) {
+                "当前季未匹配到剧集，可在“选季”切换为“全部”查看原始全集。"
+            } else {
+                "暂无剧集"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+
+    val resolutionMessage = resolution.message?.takeIf {
+        it.isNotBlank() && (state.hasMultipleTvSeasons || !resolution.isReliable)
+    }
+    if (resolutionMessage != null) {
+        Text(
+            text = resolutionMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+    if (isTv && state.hasMultipleTvSeasons && state.cmsUsedWholeSeriesFallback) {
+        Text(
+            text = "按季未命中，已回退搜索整剧源",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(6),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 180.dp),
+        userScrollEnabled = true
+    ) {
+        itemsIndexed(
+            items = displayedEpisodes,
+            key = { _, item -> item.originalIndex }
+        ) { displayIndex, indexedEpisode ->
+            val episode = indexedEpisode.episode
+            val label = if (
+                isTv &&
+                state.episodeViewMode == EpisodeViewMode.BY_SEASON &&
+                resolution.relativeLabels
+            ) {
+                "第${displayIndex + 1}集"
+            } else {
+                episode.name.ifBlank { "第${indexedEpisode.originalIndex + 1}集" }
+            }
+            CompactOptionButton(
+                label = label,
+                selected = state.selectedEpisodeIndex == indexedEpisode.originalIndex,
+                onClick = {
+                    onEpisodeClick(selectedSourceIndex, indexedEpisode.originalIndex)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeasonOptionsContent(
+    state: DetailUiState,
+    onSeasonSelect: (Int) -> Unit,
+    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
+) {
+    val seasons = state.tvSeasons
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            items(items = seasons, key = { it.seasonNumber }) { season ->
+                CompactOptionButton(
+                    label = if (season.seasonNumber == 0) {
+                        "特别篇"
+                    } else {
+                        "第${season.seasonNumber}季"
+                    },
+                    selected = state.selectedSeasonNumber == season.seasonNumber,
+                    onClick = { onSeasonSelect(season.seasonNumber) },
+                    horizontalPadding = 12.dp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "展示方式",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            CompactOptionButton(
+                label = "按季",
+                selected = state.episodeViewMode == EpisodeViewMode.BY_SEASON,
+                onClick = { onEpisodeModeSelect(EpisodeViewMode.BY_SEASON) },
+                horizontalPadding = 12.dp
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            CompactOptionButton(
+                label = "全部",
+                selected = state.episodeViewMode == EpisodeViewMode.ALL,
+                onClick = { onEpisodeModeSelect(EpisodeViewMode.ALL) },
+                horizontalPadding = 12.dp
+            )
+        }
+
+        if (state.isLoadingSeasonDetail) {
+            Spacer(modifier = Modifier.height(6.dp))
+            SectionLoading("正在加载当前季信息…")
+        }
+        state.seasonDetailError?.takeIf { it.isNotBlank() }?.let { error ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "季信息加载失败：$error",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceGridContent(
+    state: DetailUiState,
+    onSelectSource: (Int) -> Unit
+) {
+    val sources = state.allSources
+    val total = sources.size
+    var expanded by rememberSaveable(state.mediaType, state.movieId) { mutableStateOf(false) }
+    val shouldCollapse = total > COLLAPSED_SOURCE_COUNT
+    val selectedOut = state.selectedSourceIndex >= COLLAPSED_SOURCE_COUNT
+    val showAll = expanded || !shouldCollapse || selectedOut
+
+    val cells: List<SourceCell> = buildList {
+        sources.forEachIndexed { index, ref ->
+            if (showAll || index < COLLAPSED_SOURCE_COUNT) {
+                add(SourceCell.Source(index, ref))
+            }
+        }
+        if (shouldCollapse && !selectedOut) {
+            add(SourceCell.More)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(6),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 180.dp),
+            userScrollEnabled = true
+        ) {
+            gridItems(
+                items = cells,
+                key = { cell ->
+                    when (cell) {
+                        is SourceCell.Source -> "src-${cell.index}"
+                        SourceCell.More -> "src-more"
+                    }
+                }
+            ) { cell ->
+                when (cell) {
+                    is SourceCell.Source -> CompactOptionButton(
+                        label = "线路 ${cell.index + 1}",
+                        selected = state.selectedSourceIndex == cell.index,
+                        onClick = { onSelectSource(cell.index) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    SourceCell.More -> CompactOptionButton(
+                        label = if (expanded) {
+                            "收起"
+                        } else {
+                            "更多 ${total - COLLAPSED_SOURCE_COUNT}"
+                        },
+                        selected = false,
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        state.selectedSourceRef?.let { ref ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "${ref.source.name} · ${ref.match.siteHost} · ${ref.source.episodeCount} 集",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactOptionButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 4.dp
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.semantics { this.selected = selected },
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .height(32.dp)
+                .padding(horizontal = horizontalPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun episodeSummary(state: DetailUiState): String {
+    val episodes = state.displayedEpisodes
+    if (episodes.isEmpty()) return "暂无剧集"
+    val pos = episodes.indexOfFirst { it.originalIndex == state.selectedEpisodeIndex }
+    val cur = if (pos >= 0) "第 ${pos + 1} 集" else "未选择"
+    return "$cur · 共 ${episodes.size} 集"
+}
+
+private fun seasonSummary(state: DetailUiState): String {
+    val cur = if (state.selectedSeasonNumber == 0) {
+        "特别篇"
+    } else {
+        "第 ${state.selectedSeasonNumber} 季"
+    }
+    val total = state.tvSeasons.size
+    return if (total > 0) "$cur · 共 $total 季" else cur
+}
+
+private fun sourceSummary(state: DetailUiState): String {
+    val total = state.allSources.size
+    if (total == 0) return "暂无线路"
+    val cur = state.selectedSourceIndex.coerceIn(0, total - 1) + 1
+    return "线路 $cur · 共 $total 条"
 }
 
 /* ------------------------------ 播放器 ------------------------------ */
@@ -1236,19 +1806,37 @@ private fun PlayerPane(
                     )
                 }
 
-                PlayerProgressBar(
-                    progressFraction = progressFraction,
-                    bufferedFraction = bufferedFraction,
-                    enabled = maxDurationMs > 0L,
-                    isSeeking = seekPositionMs != null,
-                    onSeekPreview = handleSeekPreview,
-                    onSeekCommit = handleSeekCommit,
-                    onSeekCancel = handleSeekCancel,
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth(),
-                    touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatTime(displayPositionMs),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    PlayerProgressBar(
+                        progressFraction = progressFraction,
+                        bufferedFraction = bufferedFraction,
+                        enabled = maxDurationMs > 0L,
+                        isSeeking = seekPositionMs != null,
+                        onSeekPreview = handleSeekPreview,
+                        onSeekCommit = handleSeekCommit,
+                        onSeekCancel = handleSeekCancel,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp),
+                        touchHeight = EMBEDDED_PROGRESS_TOUCH_HEIGHT
+                    )
+                    Text(
+                        text = formatTime(maxDurationMs),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
             }
         }
 
@@ -2138,41 +2726,7 @@ private fun InfoRow(label: String, value: String, maxLines: Int = 1) {
     }
 }
 
-/* ------------------------------ 片源区域 ------------------------------ */
-
-@Composable
-private fun SourceCard(
-    state: DetailUiState,
-    onSelect: (Int) -> Unit,
-    onEpisodeClick: (Int, Int) -> Unit,
-    onSeasonSelect: (Int) -> Unit,
-    onEpisodeModeSelect: (EpisodeViewMode) -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-        ) {
-            SourceSelector(state = state, onSelect = onSelect)
-
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(12.dp))
-
-            EpisodeSelector(
-                state = state,
-                onEpisodeClick = onEpisodeClick,
-                onSeasonSelect = onSeasonSelect,
-                onEpisodeModeSelect = onEpisodeModeSelect
-            )
-        }
-    }
-}
+/* ------------------------------ 片源区域（全屏浮层复用） ------------------------------ */
 
 @Composable
 private fun SourceSectionHeader(
