@@ -118,7 +118,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -155,7 +154,6 @@ import kotlin.math.abs
 private const val POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 private const val CONTROLS_AUTO_HIDE_MS = 3500L
 private const val SEEK_STEP_MS = 10_000L
-private const val COLLAPSED_SOURCE_COUNT = 5
 private val EMBEDDED_PROGRESS_TOUCH_HEIGHT = 28.dp
 private val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -1298,6 +1296,7 @@ private fun EpisodeGridPanel(
         it.originalIndex == state.selectedEpisodeIndex
     }
     val currentNumber = if (selectedPos >= 0) selectedPos + 1 else 0
+    val colors = MaterialTheme.colorScheme
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showHeaderTitle) {
@@ -1305,7 +1304,7 @@ private fun EpisodeGridPanel(
                 Text(
                     text = "选集",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = colors.onSurface,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1316,7 +1315,7 @@ private fun EpisodeGridPanel(
                         "暂无剧集"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.55f)
+                    color = colors.onSurfaceVariant
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -1348,7 +1347,7 @@ private fun EpisodeGridPanel(
                 Text(
                     text = "展示方式",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.5f)
+                    color = colors.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 SheetPillChip(
@@ -1373,7 +1372,7 @@ private fun EpisodeGridPanel(
             Text(
                 text = resolutionMessage,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.55f)
+                color = colors.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -1381,7 +1380,7 @@ private fun EpisodeGridPanel(
             Text(
                 text = "按季未命中，已回退搜索整剧源",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.55f)
+                color = colors.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -1393,7 +1392,7 @@ private fun EpisodeGridPanel(
             Text(
                 text = "季信息加载失败：$error",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = colors.error
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -1406,7 +1405,7 @@ private fun EpisodeGridPanel(
                     "暂无剧集"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.6f)
+                color = colors.onSurfaceVariant
             )
         } else {
             LazyVerticalGrid(
@@ -1441,7 +1440,7 @@ private fun EpisodeGridPanel(
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (selected) SheetAccentColor else SheetButtonColor
+                                if (selected) colors.primary else colors.surfaceContainer
                             )
                             .clickable {
                                 onEpisodeClick(selectedSourceIndex, indexedEpisode.originalIndex)
@@ -1450,7 +1449,7 @@ private fun EpisodeGridPanel(
                     ) {
                         Text(
                             text = numberLabel,
-                            color = if (selected) SheetAccentContentColor else Color(0xFFEDEDEF),
+                            color = if (selected) colors.onPrimary else colors.onSurface,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
@@ -1468,14 +1467,15 @@ private fun SheetPillChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) SheetSelectedRowColor else SheetButtonColor,
-        contentColor = if (selected) SheetAccentColor else Color.White.copy(alpha = 0.8f),
+        color = if (selected) colors.primaryContainer else colors.surfaceContainer,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
         border = BorderStroke(
             1.dp,
-            if (selected) SheetAccentColor.copy(alpha = 0.45f) else Color.Transparent
+            if (selected) colors.primary.copy(alpha = 0.45f) else Color.Transparent
         )
     ) {
         Box(
@@ -1716,19 +1716,59 @@ private fun PlayerInfoSheet(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SheetInfoBlock("分辨率", formatResolution(mediaInfo))
-                SheetInfoBlock("码率", formatBitrate(mediaInfo.bitrate))
-                SheetInfoBlock("音频", mediaInfo.audioText)
-                SheetInfoBlock("线路", request.sourceName)
-                SheetInfoBlock("站点", request.siteHost)
-                SheetInfoBlock("剧集", request.episodeName)
-                SheetInfoBlock("地址", request.url)
+                SheetInfoCard {
+                    SheetInfoBlock("分辨率", formatResolution(mediaInfo))
+                    SheetDivider()
+                    SheetInfoBlock("码率", formatBitrate(mediaInfo.bitrate))
+                    SheetDivider()
+                    SheetInfoBlock("音频", mediaInfo.audioText)
+                }
+
+                SheetInfoCard {
+                    SheetInfoBlock("线路", request.sourceName)
+                    SheetDivider()
+                    SheetInfoBlock("站点", request.siteHost)
+                    SheetDivider()
+                    SheetInfoBlock("剧集", request.episodeName)
+                }
+
+                SheetInfoCard {
+                    SheetInfoBlock("地址", request.url)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
+}
+
+@Composable
+private fun SheetInfoCard(content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = SheetButtonColor.copy(alpha = 0.55f),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SheetDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 8.dp),
+        color = SheetDividerColor
+    )
 }
 
 @Composable
@@ -1739,11 +1779,11 @@ private fun SheetInfoBlock(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.48f)
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value.ifBlank { "未知" },
             style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.92f)
+            color = Color.White.copy(alpha = 0.94f)
         )
     }
 }
@@ -1760,11 +1800,11 @@ private fun PlayerInfoOverlay(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.56f))
             .pointerInput(Unit) {
                 detectTapGestures { onDismiss() }
             }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -1783,8 +1823,8 @@ private fun PlayerInfoOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1799,21 +1839,23 @@ private fun PlayerInfoOverlay(
                     )
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "关闭播放信息",
                             tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
                 InfoRow("分辨率", formatResolution(mediaInfo))
-                InfoRow("码率", formatBitrate(mediaInfo.bitrate))
                 InfoRow("音频", mediaInfo.audioText)
-                InfoRow("线路", request.sourceName)
-                InfoRow("站点", request.siteHost)
+                InfoRow("码率", formatBitrate(mediaInfo.bitrate))
+                val sourceLine = listOf(request.sourceName, request.siteHost)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                InfoRow("线路", sourceLine)
                 InfoRow("剧集", request.episodeName)
                 InfoRow("地址", request.url, maxLines = 2)
             }
@@ -1823,16 +1865,19 @@ private fun PlayerInfoOverlay(
 
 @Composable
 private fun InfoRow(label: String, value: String, maxLines: Int = 1) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.60f),
-            modifier = Modifier.width(52.dp)
+            color = Color.White.copy(alpha = 0.58f),
+            modifier = Modifier.width(44.dp)
         )
         Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
+            text = value.ifBlank { "未知" },
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
             color = Color.White.copy(alpha = 0.92f),
             modifier = Modifier.weight(1f),
             maxLines = maxLines,
@@ -1889,210 +1934,155 @@ private fun PlayerSourcePanel(
     onEpisodeModeSelect: (EpisodeViewMode) -> Unit,
     onRetrySearch: () -> Unit
 ) {
-    val selectedRef = state.selectedSourceRef
     val totalSources = state.allSources.size
     val safeIndex = state.selectedSourceIndex.coerceIn(0, (totalSources - 1).coerceAtLeast(0))
     var sourceExpanded by rememberSaveable(state.mediaType, state.movieId) {
         mutableStateOf(false)
     }
+    val colors = MaterialTheme.colorScheme
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = SheetSurfaceColor,
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(
+            1.dp,
+            colors.outlineVariant.copy(alpha = 0.65f)
+        ),
         shadowElevation = 1.dp
     ) {
-        MaterialTheme(colorScheme = PlayerOverlayColorScheme) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 14.dp)
+            ) {
+                EpisodeGridPanel(
+                    state = state,
+                    onEpisodeClick = onEpisodeClick,
+                    onSeasonSelect = onSeasonSelect,
+                    onEpisodeModeSelect = onEpisodeModeSelect,
+                    showHeaderTitle = true,
+                    gridMaxHeight = 260.dp
+                )
+            }
+
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { sourceExpanded = !sourceExpanded }
+                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "线路切换",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "线路 ${safeIndex + 1} · 共 $totalSources 条",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    onClick = onRetrySearch,
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.surfaceContainer,
+                    contentColor = colors.primary
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "当前线路",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SheetAccentColor,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = selectedRef?.source?.name?.takeIf { it.isNotBlank() }
-                                ?: "线路 ${safeIndex + 1}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val meta = if (selectedRef != null) {
-                            buildList {
-                                selectedRef.match.siteHost.takeIf { it.isNotBlank() }?.let { add(it) }
-                                add("${selectedRef.source.episodeCount} 集")
-                                selectedRef.match.vodRemarks.takeIf { it.isNotBlank() }?.let { add(it) }
-                            }.joinToString(" · ")
-                        } else {
-                            "共 $totalSources 条线路"
-                        }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.55f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Surface(
-                        onClick = onRetrySearch,
-                        shape = RoundedCornerShape(10.dp),
-                        color = SheetButtonColor,
-                        contentColor = Color.White
+                    Row(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "刷新片源",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "刷新",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "刷新片源",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "刷新",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
 
-                HorizontalDivider(color = SheetDividerColor)
+                Spacer(modifier = Modifier.width(8.dp))
 
+                Icon(
+                    imageVector = if (sourceExpanded) {
+                        Icons.Outlined.ExpandLess
+                    } else {
+                        Icons.Outlined.ExpandMore
+                    },
+                    contentDescription = if (sourceExpanded) "收起线路" else "展开线路",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = sourceExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                 ) {
-                    EpisodeGridPanel(
-                        state = state,
-                        onEpisodeClick = onEpisodeClick,
-                        onSeasonSelect = onSeasonSelect,
-                        onEpisodeModeSelect = onEpisodeModeSelect,
-                        showHeaderTitle = true,
-                        gridMaxHeight = 260.dp
-                    )
-                }
-
-                HorizontalDivider(color = SheetDividerColor)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { sourceExpanded = !sourceExpanded }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "线路切换",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "线路 ${safeIndex + 1} · 共 $totalSources 条",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.55f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = if (sourceExpanded) {
-                            Icons.Outlined.ExpandLess
-                        } else {
-                            Icons.Outlined.ExpandMore
-                        },
-                        contentDescription = if (sourceExpanded) "收起线路" else "展开线路",
-                        tint = Color.White.copy(alpha = 0.75f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = sourceExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(5),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .heightIn(max = 220.dp),
+                        userScrollEnabled = true
                     ) {
-                        state.allSources.forEachIndexed { index, ref ->
+                        itemsIndexed(
+                            items = state.allSources,
+                            key = { index, _ -> "source-$index" }
+                        ) { index, ref ->
                             val selected = state.selectedSourceIndex == index
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        if (selected) {
-                                            SheetSelectedRowColor
-                                        } else {
-                                            SheetButtonColor.copy(alpha = 0.7f)
-                                        }
+                                        if (selected) colors.primary else colors.surfaceContainer
                                     )
                                     .clickable { onSelectSource(index) }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .semantics {
+                                        this.selected = selected
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "线路 ${index + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) SheetAccentColor else Color.White,
-                                        fontWeight = if (selected) {
-                                            FontWeight.SemiBold
-                                        } else {
-                                            FontWeight.Medium
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = ref.match.siteHost.ifBlank { ref.source.name },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) {
-                                            SheetAccentColor.copy(alpha = 0.8f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.5f)
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = SheetAccentColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "线路${index + 1}",
+                                    color = if (selected) colors.onPrimary else colors.onSurface,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Medium
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -2877,7 +2867,7 @@ private fun PlayerPane(
             }
         }
 
-        /* 竖屏播放信息：只在播放器区域显示，旧居中卡片样式 */
+        /* 竖屏播放信息：只在播放器区域显示，紧凑居中卡片 */
         if (!isFullscreen && localInfoVisible && !screenLocked) {
             MaterialTheme(colorScheme = PlayerOverlayColorScheme) {
                 PlayerInfoOverlay(
