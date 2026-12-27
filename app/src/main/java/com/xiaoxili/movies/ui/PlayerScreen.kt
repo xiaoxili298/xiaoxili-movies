@@ -168,6 +168,10 @@ private val SheetDividerColor = Color.White.copy(alpha = 0.08f)
 private val OverlayPanelColor = Color(0xE614161B)
 private val OverlayBorder = Color.White.copy(alpha = 0.12f)
 
+private val InfoLabelColor = Color.White.copy(alpha = 0.60f)
+private val InfoValueColor = Color.White.copy(alpha = 0.94f)
+private val InfoUnknownColor = Color.White.copy(alpha = 0.45f)
+
 private val PlayerOverlayColorScheme = darkColorScheme(
     primary = SheetAccentColor,
     onPrimary = SheetAccentContentColor,
@@ -887,7 +891,8 @@ private fun PlayerRightSheetSurface(
 private fun SheetHeader(
     title: String,
     subtitle: String? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    actions: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -910,10 +915,17 @@ private fun SheetHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.55f),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
         }
-        Spacer(modifier = Modifier.weight(1f))
+        if (actions != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            actions()
+        }
+        Spacer(modifier = Modifier.width(4.dp))
         IconButton(
             onClick = onDismiss,
             modifier = Modifier.size(34.dp)
@@ -1209,16 +1221,37 @@ private fun EpisodeSheetInnerContent(
         it.originalIndex == state.selectedEpisodeIndex
     }
     val currentNumber = if (selectedPos >= 0) selectedPos + 1 else 0
+    val subtitle = episodeSheetSubtitle(
+        state = state,
+        currentNumber = currentNumber,
+        episodeCount = displayedEpisodes.size
+    )
+    val headerActions: (@Composable () -> Unit)? =
+        if (state.mediaType == MediaType.TV && state.hasMultipleTvSeasons) {
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SheetPillChip(
+                        label = "按季",
+                        selected = state.episodeViewMode == EpisodeViewMode.BY_SEASON,
+                        onClick = { onEpisodeModeSelect(EpisodeViewMode.BY_SEASON) }
+                    )
+                    SheetPillChip(
+                        label = "全部",
+                        selected = state.episodeViewMode == EpisodeViewMode.ALL,
+                        onClick = { onEpisodeModeSelect(EpisodeViewMode.ALL) }
+                    )
+                }
+            }
+        } else {
+            null
+        }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SheetHeader(
             title = "选集",
-            subtitle = if (displayedEpisodes.isNotEmpty()) {
-                "$currentNumber/${displayedEpisodes.size}集"
-            } else {
-                "暂无剧集"
-            },
-            onDismiss = onDismiss
+            subtitle = subtitle,
+            onDismiss = onDismiss,
+            actions = headerActions
         )
 
         when {
@@ -1296,11 +1329,19 @@ private fun EpisodeGridPanel(
         it.originalIndex == state.selectedEpisodeIndex
     }
     val currentNumber = if (selectedPos >= 0) selectedPos + 1 else 0
+    val subtitleText = episodeSheetSubtitle(
+        state = state,
+        currentNumber = currentNumber,
+        episodeCount = displayedEpisodes.size
+    )
     val colors = MaterialTheme.colorScheme
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showHeaderTitle) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = "选集",
                     style = MaterialTheme.typography.titleMedium,
@@ -1309,16 +1350,29 @@ private fun EpisodeGridPanel(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (displayedEpisodes.isNotEmpty()) {
-                        "$currentNumber/${displayedEpisodes.size}集"
-                    } else {
-                        "暂无剧集"
-                    },
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (isTv && state.hasMultipleTvSeasons) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SheetPillChip(
+                            label = "按季",
+                            selected = state.episodeViewMode == EpisodeViewMode.BY_SEASON,
+                            onClick = { onEpisodeModeSelect(EpisodeViewMode.BY_SEASON) }
+                        )
+                        SheetPillChip(
+                            label = "全部",
+                            selected = state.episodeViewMode == EpisodeViewMode.ALL,
+                            onClick = { onEpisodeModeSelect(EpisodeViewMode.ALL) }
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
         if (isTv && state.hasMultipleTvSeasons) {
@@ -1340,29 +1394,6 @@ private fun EpisodeGridPanel(
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "展示方式",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                SheetPillChip(
-                    label = "按季",
-                    selected = state.episodeViewMode == EpisodeViewMode.BY_SEASON,
-                    onClick = { onEpisodeModeSelect(EpisodeViewMode.BY_SEASON) }
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                SheetPillChip(
-                    label = "全部",
-                    selected = state.episodeViewMode == EpisodeViewMode.ALL,
-                    onClick = { onEpisodeModeSelect(EpisodeViewMode.ALL) }
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
         val resolutionMessage = resolution.message?.takeIf {
@@ -1716,30 +1747,93 @@ private fun PlayerInfoSheet(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SheetInfoCard {
-                    SheetInfoBlock("分辨率", formatResolution(mediaInfo))
-                    SheetDivider()
-                    SheetInfoBlock("码率", formatBitrate(mediaInfo.bitrate))
-                    SheetDivider()
-                    SheetInfoBlock("音频", mediaInfo.audioText)
+                val resolutionKnown = mediaInfo.width > 0 && mediaInfo.height > 0
+                val bitrateKnown = mediaInfo.bitrate > 0L
+                val audioKnown = mediaInfo.audioText.isNotBlank() && mediaInfo.audioText != "未知"
+                val qualityBadge: (@Composable () -> Unit)? = if (resolutionKnown) {
+                    { QualityBadge(qualityLabel(mediaInfo.height)) }
+                } else {
+                    null
                 }
 
                 SheetInfoCard {
-                    SheetInfoBlock("线路", request.sourceName)
+                    SheetInfoRow(
+                        label = "分辨率",
+                        value = if (resolutionKnown) {
+                            "${mediaInfo.width} × ${mediaInfo.height}"
+                        } else {
+                            "未知"
+                        },
+                        valueColor = if (resolutionKnown) InfoValueColor else InfoUnknownColor,
+                        trailing = qualityBadge
+                    )
                     SheetDivider()
-                    SheetInfoBlock("站点", request.siteHost)
+                    SheetInfoRow(
+                        label = "码率",
+                        value = if (bitrateKnown) formatBitrate(mediaInfo.bitrate) else "未知",
+                        valueColor = if (bitrateKnown) InfoValueColor else InfoUnknownColor
+                    )
                     SheetDivider()
-                    SheetInfoBlock("剧集", request.episodeName)
+                    SheetInfoRow(
+                        label = "音频",
+                        value = if (audioKnown) mediaInfo.audioText else "未知",
+                        valueColor = if (audioKnown) InfoValueColor else InfoUnknownColor
+                    )
                 }
 
                 SheetInfoCard {
-                    SheetInfoBlock("地址", request.url)
+                    val sourceName = request.sourceName
+                    val siteHost = request.siteHost
+                    val episodeName = request.episodeName
+                    SheetInfoRow(
+                        label = "线路",
+                        value = sourceName.ifBlank { "未知" },
+                        valueColor = if (sourceName.isNotBlank()) InfoValueColor else InfoUnknownColor
+                    )
+                    SheetDivider()
+                    SheetInfoRow(
+                        label = "站点",
+                        value = siteHost.ifBlank { "未知" },
+                        valueColor = if (siteHost.isNotBlank()) InfoValueColor else InfoUnknownColor
+                    )
+                    SheetDivider()
+                    SheetInfoRow(
+                        label = "剧集",
+                        value = episodeName.ifBlank { "未知" },
+                        valueColor = if (episodeName.isNotBlank()) InfoValueColor else InfoUnknownColor
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                SheetInfoCard {
+                    val url = request.url
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "地址",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InfoLabelColor,
+                            modifier = Modifier.width(54.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = url.ifBlank { "未知" },
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                            color = if (url.isNotBlank()) InfoValueColor else InfoUnknownColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }
@@ -1756,7 +1850,7 @@ private fun SheetInfoCard(content: @Composable () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             content()
         }
@@ -1765,25 +1859,59 @@ private fun SheetInfoCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun SheetDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(vertical = 8.dp),
-        color = SheetDividerColor
-    )
+    HorizontalDivider(color = SheetDividerColor)
 }
 
 @Composable
-private fun SheetInfoBlock(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+private fun SheetInfoRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = InfoValueColor,
+    trailing: (@Composable () -> Unit)? = null,
+    maxLines: Int = 1
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.48f)
+            color = InfoLabelColor,
+            modifier = Modifier.width(54.dp)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = value.ifBlank { "未知" },
             style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.94f)
+            color = valueColor,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun QualityBadge(label: String) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = SheetSelectedRowColor,
+        contentColor = SheetAccentColor
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }
@@ -1977,22 +2105,23 @@ private fun PlayerSourcePanel(
                     .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "线路切换",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.onSurface,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "线路 ${safeIndex + 1} · 共 $totalSources 条",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "线路切换",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Text(
+                    text = "线路 ${safeIndex + 1} · 共 $totalSources 条",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Surface(
                     onClick = onRetrySearch,
@@ -3367,6 +3496,26 @@ private fun SimilarTvCard(
 }
 
 /* ------------------------------ 媒体信息与工具 ------------------------------ */
+
+private fun episodeSheetSubtitle(
+    state: DetailUiState,
+    currentNumber: Int,
+    episodeCount: Int
+): String {
+    val progress = if (episodeCount > 0) {
+        "$currentNumber/$episodeCount集"
+    } else {
+        "暂无剧集"
+    }
+    val seasonPrefix = if (state.mediaType == MediaType.TV && state.hasMultipleTvSeasons) {
+        if (state.selectedSeasonNumber == 0) "特别篇" else "第${state.selectedSeasonNumber}季"
+    } else {
+        ""
+    }
+    return listOf(seasonPrefix, progress)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+}
 
 private fun extractPlayerMediaInfo(player: Player): PlayerMediaInfo {
     var width = 0
