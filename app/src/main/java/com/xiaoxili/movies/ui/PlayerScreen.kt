@@ -377,14 +377,21 @@ fun PlayerScreen(
     var similarRequested by rememberSaveable(state.mediaType, state.movieId) {
         mutableStateOf(false)
     }
-    LaunchedEffect(state.mediaType, state.movieId, state.similarMovies, state.isLoadingSimilar, state.similarError) {
-        if (
-            state.mediaType == MediaType.MOVIE &&
-            !similarRequested &&
-            state.similarMovies.isEmpty() &&
-            !state.isLoadingSimilar &&
-            state.similarError == null
-        ) {
+    LaunchedEffect(
+        state.mediaType,
+        state.movieId,
+        state.similarMovies,
+        state.similarTv,
+        state.isLoadingSimilar,
+        state.similarError
+    ) {
+        if (similarRequested) return@LaunchedEffect
+        val hasNoSimilar = when (state.mediaType) {
+            MediaType.MOVIE -> state.similarMovies.isEmpty()
+            MediaType.TV -> state.similarTv.isEmpty()
+            else -> false
+        }
+        if (hasNoSimilar && !state.isLoadingSimilar && state.similarError == null) {
             similarRequested = true
             viewModel.retrySimilar()
         }
@@ -589,6 +596,7 @@ fun PlayerScreen(
                             if (state.mediaType == MediaType.TV) {
                                 SimilarTvSection(
                                     state = state,
+                                    onRetry = viewModel::retrySimilar,
                                     onTvClick = { tv ->
                                         val sourceTvId = state.movieId
                                         if (sourceTvId != null) {
@@ -758,16 +766,23 @@ fun PlayerScreen(
             }
         }
 
-        if (activeSession != null && !isPlayerLocked && activeSheet != PlayerSheet.NONE) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SheetScrimColor)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { closeAllPlayerSheets() }
-            )
+        if (activeSession != null && !isPlayerLocked) {
+            AnimatedVisibility(
+                visible = activeSheet != PlayerSheet.NONE,
+                enter = fadeIn(animationSpec = tween(180)),
+                exit = fadeOut(animationSpec = tween(160)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(SheetScrimColor)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { closeAllPlayerSheets() }
+                )
+            }
 
             val slideIn = slideInHorizontally(
                 initialOffsetX = { it },
@@ -778,79 +793,89 @@ fun PlayerScreen(
                 animationSpec = tween(180)
             )
 
-            when (activeSheet) {
-                PlayerSheet.SOURCE -> {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = slideIn,
-                        exit = slideOut,
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    ) {
-                        SourceEpisodeSheet(
-                            state = state,
-                            isFullscreen = playerFullscreen,
-                            sourceFoldInitiallyExpanded = sourceFoldInitiallyExpanded,
-                            onSelectSource = viewModel::selectSource,
-                            onEpisodeClick = { sourceIndex, episodeIndex ->
-                                viewModel.playEpisode(sourceIndex, episodeIndex)
-                                activeSheet = PlayerSheet.NONE
-                            },
-                            onSeasonSelect = viewModel::selectTvSeason,
-                            onEpisodeModeSelect = viewModel::selectEpisodeViewMode,
-                            onRetrySearch = viewModel::retryCmsSearch,
-                            onDismiss = { activeSheet = PlayerSheet.NONE }
-                        )
-                    }
-                }
+            AnimatedVisibility(
+                visible = activeSheet == PlayerSheet.SOURCE,
+                enter = slideIn,
+                exit = slideOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                SourceEpisodeSheet(
+                    state = state,
+                    isFullscreen = playerFullscreen,
+                    sourceFoldInitiallyExpanded = sourceFoldInitiallyExpanded,
+                    onSelectSource = viewModel::selectSource,
+                    onEpisodeClick = { sourceIndex, episodeIndex ->
+                        viewModel.playEpisode(sourceIndex, episodeIndex)
+                        activeSheet = PlayerSheet.NONE
+                    },
+                    onSeasonSelect = viewModel::selectTvSeason,
+                    onEpisodeModeSelect = viewModel::selectEpisodeViewMode,
+                    onRetrySearch = viewModel::retryCmsSearch,
+                    onDismiss = { activeSheet = PlayerSheet.NONE }
+                )
+            }
 
-                PlayerSheet.SPEED -> {
-                    PlayerSpeedSheet(
+            AnimatedVisibility(
+                visible = activeSheet == PlayerSheet.SPEED,
+                enter = slideIn,
+                exit = slideOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                PlayerSpeedSheet(
+                    isFullscreen = playerFullscreen,
+                    currentSpeed = currentSpeed,
+                    onSelectSpeed = updateSpeed,
+                    onDismiss = { activeSheet = PlayerSheet.NONE }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = activeSheet == PlayerSheet.RESIZE,
+                enter = slideIn,
+                exit = slideOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                PlayerResizeSheet(
+                    isFullscreen = playerFullscreen,
+                    resizeMode = playerResizeMode,
+                    onSelectResizeMode = { playerResizeMode = it },
+                    onDismiss = { activeSheet = PlayerSheet.NONE }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = activeSheet == PlayerSheet.SETTINGS,
+                enter = slideIn,
+                exit = slideOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                PlayerSettingsSheet(
+                    isFullscreen = playerFullscreen,
+                    autoNext = autoNext,
+                    longPress2x = longPress2xEnabled,
+                    rememberProgress = rememberProgress,
+                    onToggleAutoNext = { viewModel.setAutoNextEpisode(it) },
+                    onToggleLongPress = { viewModel.setLongPressSpeed2x(it) },
+                    onToggleRemember = { viewModel.setRememberProgress(it) },
+                    onDismiss = { activeSheet = PlayerSheet.NONE }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = activeSheet == PlayerSheet.INFO,
+                enter = slideIn,
+                exit = slideOut,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                val playbackRequest = activeSession?.request
+                if (playbackRequest != null) {
+                    PlayerInfoSheet(
+                        request = playbackRequest,
+                        mediaInfo = mediaInfo,
                         isFullscreen = playerFullscreen,
-                        currentSpeed = currentSpeed,
-                        onSelectSpeed = updateSpeed,
-                        onDismiss = { activeSheet = PlayerSheet.NONE },
-                        modifier = Modifier.align(Alignment.CenterEnd)
+                        onDismiss = { activeSheet = PlayerSheet.NONE }
                     )
                 }
-
-                PlayerSheet.RESIZE -> {
-                    PlayerResizeSheet(
-                        isFullscreen = playerFullscreen,
-                        resizeMode = playerResizeMode,
-                        onSelectResizeMode = { playerResizeMode = it },
-                        onDismiss = { activeSheet = PlayerSheet.NONE },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-
-                PlayerSheet.SETTINGS -> {
-                    PlayerSettingsSheet(
-                        isFullscreen = playerFullscreen,
-                        autoNext = autoNext,
-                        longPress2x = longPress2xEnabled,
-                        rememberProgress = rememberProgress,
-                        onToggleAutoNext = { viewModel.setAutoNextEpisode(it) },
-                        onToggleLongPress = { viewModel.setLongPressSpeed2x(it) },
-                        onToggleRemember = { viewModel.setRememberProgress(it) },
-                        onDismiss = { activeSheet = PlayerSheet.NONE },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-
-                PlayerSheet.INFO -> {
-                    val playbackRequest = activeSession?.request
-                    if (playbackRequest != null) {
-                        PlayerInfoSheet(
-                            request = playbackRequest,
-                            mediaInfo = mediaInfo,
-                            isFullscreen = playerFullscreen,
-                            onDismiss = { activeSheet = PlayerSheet.NONE },
-                            modifier = Modifier.align(Alignment.CenterEnd)
-                        )
-                    }
-                }
-
-                PlayerSheet.NONE -> Unit
             }
         }
     }
@@ -2517,19 +2542,39 @@ private fun PlayerPane(
         controlsTick++
     }
 
-    val displayedEpisodes = detailState.displayedEpisodes
-    val currentEpisodePos = displayedEpisodes.indexOfFirst { it.originalIndex == request.episodeIndex }
+    val playbackEpisodeIndices: List<Int> = remember(
+        request.sourceIndex,
+        detailState.selectedSourceIndex,
+        if (request.sourceIndex == detailState.selectedSourceIndex) {
+            detailState.displayedEpisodes
+        } else {
+            detailState.allSources.getOrNull(request.sourceIndex)?.source?.episodes
+        }
+    ) {
+        if (request.sourceIndex == detailState.selectedSourceIndex) {
+            detailState.displayedEpisodes.map { it.originalIndex }
+        } else {
+            detailState.allSources.getOrNull(request.sourceIndex)
+                ?.source
+                ?.episodes
+                ?.indices
+                ?.toList()
+                ?: emptyList()
+        }
+    }
+    val currentEpisodePos = playbackEpisodeIndices.indexOf(request.episodeIndex)
     val hasPrevEpisode = currentEpisodePos > 0
-    val hasNextEpisode = currentEpisodePos >= 0 && currentEpisodePos < displayedEpisodes.lastIndex
+    val hasNextEpisode = currentEpisodePos >= 0 &&
+        currentEpisodePos < playbackEpisodeIndices.lastIndex
     val playPrevEpisode: () -> Unit = {
         if (hasPrevEpisode) {
-            val target = displayedEpisodes[currentEpisodePos - 1].originalIndex
+            val target = playbackEpisodeIndices[currentEpisodePos - 1]
             viewModel.playEpisode(request.sourceIndex, target)
         }
     }
     val playNextEpisode: () -> Unit = {
         if (hasNextEpisode) {
-            val target = displayedEpisodes[currentEpisodePos + 1].originalIndex
+            val target = playbackEpisodeIndices[currentEpisodePos + 1]
             viewModel.playEpisode(request.sourceIndex, target)
         }
     }
@@ -2546,9 +2591,13 @@ private fun PlayerPane(
     } else {
         ""
     }
-    val episodeName = detailState.selectedEpisodeName
-        .orEmpty()
-        .ifBlank { request.episodeName }
+    val episodeName = if (request.sourceIndex == detailState.selectedSourceIndex) {
+        detailState.selectedEpisodeName
+            .orEmpty()
+            .ifBlank { request.episodeName }
+    } else {
+        request.episodeName
+    }
     val fullTitle = listOf(
         request.movieTitle,
         seasonPrefix,
@@ -3400,6 +3449,7 @@ private fun SimilarMovieCard(
 @Composable
 private fun SimilarTvSection(
     state: DetailUiState,
+    onRetry: () -> Unit,
     onTvClick: (TmdbTvSummary) -> Unit
 ) {
     val shows = remember(state.similarTv, state.movieId) {
@@ -3413,23 +3463,38 @@ private fun SimilarTvSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (shows.isEmpty()) {
-            Text(
-                text = "暂无相似剧集",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 2.dp)
-            ) {
-                shows.forEachIndexed { index, show ->
-                    item(key = "similar-tv-$index-${show.id}") {
-                        SimilarTvCard(
-                            show = show,
-                            onClick = { onTvClick(show) }
-                        )
+        when {
+            state.isLoadingSimilar && shows.isEmpty() -> {
+                SectionLoading("正在加载相似剧集…")
+            }
+
+            state.similarError != null && shows.isEmpty() -> {
+                SectionError(
+                    message = "相似剧集加载失败：${state.similarError.orEmpty()}",
+                    onRetry = onRetry
+                )
+            }
+
+            shows.isEmpty() -> {
+                Text(
+                    text = "暂无相似剧集",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    shows.forEachIndexed { index, show ->
+                        item(key = "similar-tv-$index-${show.id}") {
+                            SimilarTvCard(
+                                show = show,
+                                onClick = { onTvClick(show) }
+                            )
+                        }
                     }
                 }
             }
