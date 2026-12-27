@@ -2449,6 +2449,23 @@ private fun PlayerPane(
         }
     }
 
+    /* 码率等轨道信息有时在 READY 之后才补齐，延迟补刷两次 */
+    LaunchedEffect(session.loadToken, playbackState, exoPlayer) {
+        if (playbackState != Player.STATE_READY) return@LaunchedEffect
+        delay(600L)
+        val first = extractPlayerMediaInfo(exoPlayer)
+        if (first != localMediaInfo) {
+            localMediaInfo = first
+            latestOnMediaInfoChanged(first)
+        }
+        delay(1400L)
+        val second = extractPlayerMediaInfo(exoPlayer)
+        if (second != localMediaInfo) {
+            localMediaInfo = second
+            latestOnMediaInfoChanged(second)
+        }
+    }
+
     LaunchedEffect(
         controlsVisible,
         isPlaying,
