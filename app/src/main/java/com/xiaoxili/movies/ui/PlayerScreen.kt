@@ -3503,7 +3503,7 @@ private fun episodeSheetSubtitle(
     episodeCount: Int
 ): String {
     val progress = if (episodeCount > 0) {
-        "$currentNumber/$episodeCount集"
+        "$currentNumber/${episodeCount}集"
     } else {
         "暂无剧集"
     }
